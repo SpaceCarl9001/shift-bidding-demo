@@ -1,4 +1,4 @@
--- Row-level security for the shift bidding app.
+-- Row-level security for Shift Manager (the shift bidding app).
 -- Run once: Supabase Dashboard > SQL Editor > New query > paste this whole file > Run.
 -- Safe to re-run. Runs as one transaction: if anything errors, nothing is changed.
 -- Verify afterwards with: npm run check:rls
@@ -154,7 +154,7 @@ $$;
 -- admins only, so agents do not read shift_shells directly.
 create or replace function public.my_shift_shells() returns setof jsonb
 language sql stable security definer set search_path = public as $$
-  select to_jsonb(s) - 'set_name' from shift_shells s where s.lob = my_lob() order by s.id;
+  select to_jsonb(s) - 'set_name' from shift_shells s where s.lob = my_lob() and s.archived_at is null order by s.id;
 $$;
 
 revoke execute on function public.is_admin(), public.has_perm(text), public.my_permissions(),

@@ -16,7 +16,17 @@
     "check:manual": "node scripts/check-manual.js",
     "check:trades": "node scripts/check-trades.js",
     "check:permissions": "node scripts/check-permissions.js",
-    "check:coaching": "node scripts/check-coaching.js"
+    "check:coaching": "node scripts/check-coaching.js",
+    "zoho:connect": "node scripts/zoho-token.js",
+    "check:new-bid": "node scripts/check-new-bid.js",
+    "check:ot-contest": "node scripts/check-ot-contest.js",
+    "bfcm:roster": "node scripts/bfcm-roster.js",
+    "check:team-lead": "node scripts/check-team-lead.js",
+    "check:rta": "node scripts/check-rta.js",
+    "check:shrinkage-focus": "node scripts/check-shrinkage-focus.js",
+    "check:assembled-active": "node scripts/check-assembled-active.js",
+    "test:pending-pto": "node --test scripts/test-pending-pto.js",
+    "test:rta-schedule": "node --test scripts/test-rta-schedule.js"
   },
   "dependencies": {
     "express": "^5.1.0"

@@ -1,6 +1,7 @@
 // Checks supabase/shift-trades.sql against the live Supabase project: agents trade assigned shifts
 // for good (same LOB, inside the swap window), the partner accepts, an admin approves, and approving
-// exchanges the two assignments. Uses a throwaway LOB and logins that are deleted afterwards.
+// exchanges the two assignments; after the push, the server approves with approve_trade_after_push.
+// Uses a throwaway LOB and logins that are deleted afterwards.
 // Never touches Assembled. Run: npm run check:trades
 const fs = require("fs"), path = require("path");
 const envFile = path.join(__dirname, "..", ".env.local");
@@ -111,7 +112,29 @@ const hour = 3600e3, at = ms => new Date(Date.now() + ms).toISOString();
     check("approval is refused once the schedule is in Assembled", !r.ok && /already in Assembled/.test(r.data.message) && (await shiftOf(id.A)) === s4.id, r.data);
     r = await rpc(B, "trade_board", {}); check("trade board says when the schedule is pushed", r.ok && r.data.pushed === true, r.data);
     await rpc(admin, "decide_trade", { p_id: t5, p_approve: false });
-    await svc("PATCH", `assignments?id=eq.${asgOf[id.B]}`, { pushed_at: null });
+    r = await rpc(A, "request_trade", { p_partner_id: id.B });
+    check("only one of them in Assembled: trade requests are refused", !r.ok && /not both in Assembled/.test(r.data.message), r.data);
+
+    // After the push: both in Assembled. The server rewrites Assembled, then calls approve_trade_after_push.
+    await svc("PATCH", `assignments?id=eq.${asgOf[id.A]}`, { pushed_at: new Date().toISOString() });
+    r = await rpc(A, "request_trade", { p_partner_id: id.B }); const t5b = r.data;
+    check("both in Assembled: trade requests are allowed", r.ok && Number.isInteger(t5b), r.data);
+    await rpc(B, "respond_trade", { p_id: t5b, p_accept: true });
+    r = await rpc(admin, "decide_trade", { p_id: t5b, p_approve: true });
+    check("after the push, approving without a start date is refused", !r.ok && /already in Assembled/.test(r.data.message) && (await statusOf(t5b)) === "pending_admin", r.data);
+    r = await rpc(admin, "approve_trade_after_push", { p_id: t5b, p_start: "2026-11-09", p_by: emails.ADMIN });
+    check("admins cannot call approve_trade_after_push themselves", !r.ok && (await statusOf(t5b)) === "pending_admin", r.data);
+    r = await svc("POST", "rpc/approve_trade_after_push", { p_id: t5b, p_start: "2026-11-09", p_by: emails.ADMIN, p_note: "from Monday", p_result: { removed: 1, added: 1 } });
+    const row = ((await svc("GET", `shift_trades?select=status,start_date,result,decided_by&id=eq.${t5b}`)).data || [])[0];
+    const pushedStill = ((await svc("GET", `assignments?select=pushed_at&agent_id=in.(${id.A},${id.B})`)).data || []).every(x => x.pushed_at);
+    check("the server approves: assignments exchanged and still pushed, start date and result saved",
+      r.ok && (await shiftOf(id.A)) === s1.id && (await shiftOf(id.B)) === s4.id && pushedStill && row?.status === "approved"
+        && row.start_date === "2026-11-09" && row.result?.added === 1 && row.decided_by === emails.ADMIN, { r: r.data, row });
+    r = await rpc(A, "trade_board", {}); const mine = (r.data.trades || []).find(t => t.id === t5b);
+    check("trade board shows the start date", mine?.start_date === "2026-11-09", mine);
+    r = await svc("POST", "rpc/approve_trade_after_push", { p_id: t5b, p_start: "2026-11-09", p_by: emails.ADMIN });
+    check("an approved trade cannot be approved again", !r.ok, r.data);
+    await svc("PATCH", `assignments?agent_id=in.(${id.A},${id.B})`, { pushed_at: null });
 
     r = await rpc(A, "request_trade", { p_partner_id: id.B }); const t6 = r.data;
     await svc("PATCH", `swap_windows?lob=eq.${LOB}&kind=eq.trade`, { opens_at: at(-2 * hour), closes_at: at(-60e3) });

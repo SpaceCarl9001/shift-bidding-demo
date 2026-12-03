@@ -4,16 +4,20 @@
   const PORTFOLIO = "https://spacecarl9001.github.io";
   const SEEN = "shiftBiddingDemo.seenIntro";
   const PEOPLE = [
-    { email: "owner@example.com", name: "Owner", role: "Admin, every permission",
-      tip: "Run Auto assign for Support, then publish it on Results. On Swaps, preview and approve Jordan's day swap, or a Sales shift trade from a Monday (it rewrites both schedules in Assembled). On Coaches, try Smart Scheduling." },
-    { email: "lead@example.com", name: "Team lead", role: "Admin who can only approve swaps and set windows",
-      tip: "Every tab is viewable, but buttons outside this admin's permissions are locked." },
-    { email: "maria.santos@example.com", name: "Maria Santos", role: "Support agent, bidding is open",
-      tip: "Rank the Support shifts from favourite to least favourite and save. Once an admin runs and publishes Auto assign, her shift appears here." },
+    { email: "owner@example.com", name: "Owner", role: "Admin with every permission, RTA included",
+      tip: "Start on Home. Approve Jordan's day swap on Swaps, see Support's new bid on Bid window, check PTO Capacity, Shrinkage and the OT Contest from the account menu (bottom left), and approve Marcus's request on the RTA Schedule." },
+    { email: "supervisor@example.com", name: "Supervisor", role: "Admin who can only approve swaps and set windows",
+      tip: "Every tab is viewable, but buttons outside this admin's permissions are locked, and the RTA group is view only." },
+    { email: "maria.santos@example.com", name: "Maria Santos", role: "Support agent: a new bid is open",
+      tip: "Rank the new Support shells and save. She keeps working her current shift until the new schedule is pushed, and can still swap rest days on it." },
     { email: "jordan.reyes@example.com", name: "Jordan Reyes", role: "Sales agent with an assigned shift",
-      tip: "See the assigned shift and coach, answer Sam's rest-day swap request, or ask a colleague for one. Sales is already in Assembled and its trade window is open, so you can also ask for a permanent trade: the admin picks the Monday it starts." },
-    { email: "nora.quinn@example.com", name: "Nora Quinn", role: "Sales coach",
-      tip: "Coaches bid on coach shifts too. Nora sees the agents in her coach group, with their shifts." },
+      tip: "See the assigned shift and coach, answer Sam's rest-day swap request, or ask a colleague for one. Sales trades are open too: the admin picks the Monday a trade starts." },
+    { email: "nora.quinn@example.com", name: "Nora Quinn", role: "Sales coach: her team, its OT and her coach bid",
+      tip: "Switch between My team (her agents and their shifts), Team OT (her team's overtime in the contest) and My shift bid in the sidebar." },
+    { email: "victor.hale@example.com", name: "Victor Hale", role: "Team lead for Service Recovery and Escalations",
+      tip: "A view-only page with every coach in the two LOBs, their agents and the shift each works now." },
+    { email: "iris.bell@example.com", name: "Iris Bell", role: "RTA who asks for day changes",
+      tip: "Open the RTA Schedule from the account menu and click one of her own days to request VL, RDOT or other hours. An admin with the RTA permission approves it." },
   ];
   const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const db = () => window.DemoDB.get();
@@ -38,7 +42,7 @@
         <span class="demo-dot"></span><span>Demo</span><span class="demo-who">${esc(who)}</span></button>
       <section class="demo-panel" id="demoPanel" ${open ? "" : "hidden"} aria-label="Demo controls">
         <header><strong>Live demo</strong><button type="button" class="demo-x" aria-label="Close">&times;</button></header>
-        <p class="demo-intro">A shift-bidding app I built for contact center scheduling, running here on made-up people in your browser.
+        <p class="demo-intro">A shift bidding and scheduling app I built for a contact center, running here on made-up people in your browser.
           Nothing leaves this page. Sign in as anyone below to see each side of it.</p>
         <div class="demo-people">
           ${PEOPLE.map(p => `<button type="button" class="demo-person ${p.email === current ? "on" : ""}" data-email="${esc(p.email)}">
@@ -76,7 +80,7 @@
     const hint = document.getElementById("loginHint");
     if (hint && !hint.dataset.demo) {
       hint.dataset.demo = "1";
-      hint.insertAdjacentHTML("afterend", `<p class="msg demo-login">Demo: try <b>owner@example.com</b> or <b>maria.santos@example.com</b> with any password,
+      hint.insertAdjacentHTML("afterend", `<p class="msg demo-login">Demo: try <b>owner@example.com</b>, <b>maria.santos@example.com</b> or <b>iris.bell@example.com</b> with any password,
         or use the Demo button to switch people.</p>`);
     }
   }).observe(document.documentElement, { childList: true, subtree: true });

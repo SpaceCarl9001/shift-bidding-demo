@@ -62,6 +62,9 @@ begin
   select lob into v_agent_lob from agents where id = new.agent_id;
   select lob, seats into v_shell_lob, v_seats from shift_shells where id = new.shift_id;
   if v_shell_lob is null then raise exception 'That shift shell does not exist.'; end if;
+  if (select archived_at from shift_shells where id = new.shift_id) is not null then
+    raise exception 'That shell is from an earlier bid. Pick one of the current shells.';
+  end if;
   if v_agent_lob is distinct from v_shell_lob then
     raise exception 'That shell is in %, but this agent is in %.', v_shell_lob, v_agent_lob;
   end if;
@@ -99,6 +102,7 @@ begin
   -- Locks the shell so two admins cannot both take its last seat.
   select * into v_shell from shift_shells where id = p_shift_id for update;
   if v_shell.id is null then raise exception 'That shift shell does not exist.'; end if;
+  if v_shell.archived_at is not null then raise exception 'That shell is from an earlier bid. Pick one of the current shells.'; end if;
   if v_shell.lob is distinct from v_agent.lob then
     raise exception 'That shell is in %, but % is in %.', v_shell.lob, v_agent.name, v_agent.lob;
   end if;
@@ -138,6 +142,7 @@ begin
   if v_agent.id is null or v_agent.excluded then raise exception 'That agent is not part of the shift bid.'; end if;
   select * into v_shell from shift_shells where id = p_shift_id for update;
   if v_shell.id is null then raise exception 'That shift shell does not exist.'; end if;
+  if v_shell.archived_at is not null then raise exception 'That shell is from an earlier bid. Pick one of the current shells.'; end if;
   if v_shell.lob is distinct from v_agent.lob then
     raise exception 'That shell is in %, but % is in %.', v_shell.lob, v_agent.name, v_agent.lob;
   end if;
@@ -150,11 +155,14 @@ begin
   if exists (select 1 from shift_trades where status in ('pending_partner', 'pending_admin')
                and p_agent_id in (requester_id, partner_id))
      or exists (select 1 from swap_requests where status in ('pending_partner', 'pending_admin')
-               and p_agent_id in (requester_id, partner_id)) then
+               and p_agent_id in (requester_id, partner_id)
+               -- during a new bid, day swaps are on the shift kept from before it, not this one
+               and not exists (select 1 from previous_assignments where agent_id = p_agent_id)) then
     raise exception '% has a trade or day swap waiting. Reject it or have it cancelled first.', v_agent.name;
   end if;
   if exists (select 1 from swap_requests where status = 'approved' and p_agent_id in (requester_id, partner_id)
-               and greatest(coalesce(give_date, end_date), coalesce(take_date, end_date)) >= current_date) then
+               and greatest(coalesce(give_date, end_date), coalesce(take_date, end_date)) >= current_date
+               and not exists (select 1 from previous_assignments where agent_id = p_agent_id)) then
     raise exception '% has an approved day swap still to come, set up from their current shift. Move them after it.', v_agent.name;
   end if;
   select count(*) into v_taken from assignments x join agents a on a.id = x.agent_id
@@ -165,6 +173,49 @@ begin
   insert into manual_assignments (agent_id, shift_id) values (p_agent_id, p_shift_id)
   on conflict (agent_id) do update set shift_id = excluded.shift_id;
 end $$;
+
+-- After auto assign: take an agent's shift away. Their seat opens for someone else, and their manual
+-- assignment goes too, so a later auto assign run treats them like everyone else (their picks and
+-- rank). Same checks as moving: not while a trade or day swap is waiting or an approved day swap is
+-- still to come, and if their schedule is already in Assembled the admin deletes it there first and
+-- says so (p_pushed_ok), since this does not change Assembled.
+create or replace function public.unassign_shift(p_agent_id bigint, p_pushed_ok boolean default false)
+returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  v_agent agents%rowtype;
+  v_current assignments%rowtype;
+begin
+  if not has_perm('manual') then
+    raise exception 'You do not have permission to assign shifts directly.' using errcode = '42501';
+  end if;
+  select * into v_agent from agents where id = p_agent_id;
+  if v_agent.id is null then raise exception 'That agent does not exist.'; end if;
+  select * into v_current from assignments where agent_id = p_agent_id limit 1 for update;
+  if v_current.id is null then raise exception '% has no shift to unassign.', v_agent.name; end if;
+  if v_current.pushed_at is not null and not coalesce(p_pushed_ok, false) then
+    raise exception '%''s schedule is already in Assembled. Delete their shifts there first, then unassign.', v_agent.name;
+  end if;
+  if exists (select 1 from shift_trades where status in ('pending_partner', 'pending_admin')
+               and p_agent_id in (requester_id, partner_id))
+     or exists (select 1 from swap_requests where status in ('pending_partner', 'pending_admin')
+               and p_agent_id in (requester_id, partner_id)
+               -- during a new bid, day swaps are on the shift kept from before it, not this one
+               and not exists (select 1 from previous_assignments where agent_id = p_agent_id)) then
+    raise exception '% has a trade or day swap waiting. Reject it or have it cancelled first.', v_agent.name;
+  end if;
+  if exists (select 1 from swap_requests where status = 'approved' and p_agent_id in (requester_id, partner_id)
+               and greatest(coalesce(give_date, end_date), coalesce(take_date, end_date)) >= current_date
+               and not exists (select 1 from previous_assignments where agent_id = p_agent_id)) then
+    raise exception '% has an approved day swap still to come, set up from their current shift. Unassign them after it.', v_agent.name;
+  end if;
+
+  delete from assignments where agent_id = p_agent_id;
+  delete from manual_assignments where agent_id = p_agent_id;
+end $$;
+
+revoke execute on function public.unassign_shift(bigint, boolean) from anon, public;
+grant execute on function public.unassign_shift(bigint, boolean) to authenticated;
 
 revoke execute on function public.can_assign_manually() from anon, public;
 grant execute on function public.can_assign_manually() to authenticated;

@@ -1,7 +1,10 @@
--- Shift trades: after auto assign and before the schedule is pushed to Assembled, two agents in
--- the same LOB trade their assigned shifts for good. The partner accepts, an admin approves, and
--- approving exchanges the two assignments. Nothing goes to Assembled until the admin pushes.
--- (Day swaps in swaps.sql are different: temporary, for specific dates, after the push.)
+-- Shift trades: after auto assign, two agents in the same LOB trade their assigned shifts for good.
+-- The partner accepts, an admin approves, and approving exchanges the two assignments.
+--   Before the push: approving only changes the assignments (decide_trade); the push takes it from there.
+--   After the push (both agents' schedules are in Assembled): the admin picks a start date (a Monday)
+--   and approves on the Swaps tab, which rewrites both schedules in Assembled from that date
+--   (api/swaps.js with trade: true) and then calls approve_trade_after_push to exchange the assignments.
+-- (Day swaps in swaps.sql are different: one week, two dates, after the push.)
 -- Run after swaps.sql: Supabase Dashboard > SQL Editor > New query > paste > Run.
 -- Safe to re-run. Runs as one transaction: if anything errors, nothing is changed.
 --
@@ -33,6 +36,9 @@ create table if not exists public.shift_trades (
 );
 
 alter table public.shift_trades add column if not exists auto_declined boolean not null default false;
+-- After the push: the Monday the new shifts start in Assembled, and what approving changed there.
+alter table public.shift_trades add column if not exists start_date date;
+alter table public.shift_trades add column if not exists result jsonb;
 
 alter table public.shift_trades enable row level security;
 
@@ -109,6 +115,7 @@ begin
     'trades', coalesce((
       select jsonb_agg(jsonb_build_object(
         'id', t.id, 'status', t.status, 'auto_declined', t.auto_declined, 'note', t.note, 'admin_note', t.admin_note, 'created_at', t.created_at,
+        'start_date', t.start_date,
         'mine', t.requester_id = v_me.id,
         'other_name', case when t.requester_id = v_me.id then p.name else q.name end,
         'my_shift', case when t.requester_id = v_me.id then (to_jsonb(rs) - 'set_name') else (to_jsonb(ps) - 'set_name') end,
@@ -151,6 +158,11 @@ begin
   if v_my_shift is null then raise exception 'You do not have an assigned shift to trade yet.'; end if;
   if v_partner_shift is null then raise exception '% does not have an assigned shift yet.', v_partner.name; end if;
   if v_my_shift = v_partner_shift then raise exception 'You and % have the same shift, so there is nothing to trade.', v_partner.name; end if;
+  -- Both before the push, or both after it: a trade cannot be half in Assembled.
+  if (select pushed_at is not null from assignments where agent_id = v_me.id limit 1)
+     is distinct from (select pushed_at is not null from assignments where agent_id = v_partner.id limit 1) then
+    raise exception 'Your schedule and %''s are not both in Assembled yet, so you cannot trade right now. Ask your admin.', v_partner.name;
+  end if;
 
   if exists (
     select 1 from shift_trades t
@@ -201,6 +213,7 @@ end $$;
 
 -- Admin approves or rejects. Approving exchanges the two agents' assignments in one step, but
 -- only if both still have the shifts they had when they asked and neither is in Assembled yet.
+-- (Once they are, approving goes through the Swaps tab's preview, which updates Assembled first.)
 create or replace function public.decide_trade(p_id bigint, p_approve boolean, p_note text default null)
 returns void
 language plpgsql security definer set search_path = public as $$
@@ -225,7 +238,7 @@ begin
       raise exception 'Their assigned shifts have changed since they asked (auto assign was re-run or another trade was approved). Reject this trade and ask them to request it again.';
     end if;
     if v_a.pushed_at is not null or v_b.pushed_at is not null then
-      raise exception 'Their schedule is already in Assembled, so a trade here would not reach it. Use a day swap instead, or reject this trade.';
+      raise exception 'Their schedules are already in Assembled. Pick the date the new shifts start, then use Preview changes and Approve trade.';
     end if;
     update assignments set shift_id = v_t.partner_shift_id where id = v_a.id;
     update assignments set shift_id = v_t.requester_shift_id where id = v_b.id;
@@ -236,6 +249,37 @@ begin
          decided_at = now(), decided_by = lower(auth.jwt() ->> 'email'), admin_note = nullif(trim(p_note), '')
    where id = p_id;
 end $$;
+
+-- After the push: called by the server (api/swaps.js) once both schedules are rewritten in Assembled
+-- from p_start. Exchanges the assignments (they stay marked as pushed) and approves the trade, if it
+-- is still waiting and both agents still have the shifts they asked with. Service role only.
+create or replace function public.approve_trade_after_push(p_id bigint, p_start date, p_by text, p_note text default null, p_result jsonb default null)
+returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  v_t shift_trades%rowtype;
+  v_a assignments%rowtype;
+  v_b assignments%rowtype;
+begin
+  select * into v_t from shift_trades where id = p_id for update;
+  if v_t.id is null then raise exception 'That trade does not exist.'; end if;
+  if v_t.status <> 'pending_admin' then raise exception 'This trade is not waiting for approval any more.'; end if;
+  select * into v_a from assignments where agent_id = v_t.requester_id limit 1 for update;
+  select * into v_b from assignments where agent_id = v_t.partner_id limit 1 for update;
+  if v_a.id is null or v_b.id is null
+     or v_a.shift_id is distinct from v_t.requester_shift_id or v_b.shift_id is distinct from v_t.partner_shift_id then
+    raise exception 'Their assigned shifts have changed since they asked.';
+  end if;
+  update assignments set shift_id = v_t.partner_shift_id where id = v_a.id;
+  update assignments set shift_id = v_t.requester_shift_id where id = v_b.id;
+  update shift_trades
+     set status = 'approved', start_date = p_start, result = p_result,
+         decided_at = now(), decided_by = lower(p_by), admin_note = nullif(trim(p_note), '')
+   where id = p_id;
+end $$;
+
+revoke execute on function public.approve_trade_after_push(bigint, date, text, text, jsonb) from anon, authenticated, public;
+grant execute on function public.approve_trade_after_push(bigint, date, text, text, jsonb) to service_role;
 
 revoke execute on function public.trade_window_expire() from anon, public;
 

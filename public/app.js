@@ -3,6 +3,12 @@ let ADMIN_EMAILS = [];
 const app = document.getElementById("app");
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const el = sel => document.querySelector(sel);
+// The Shift Manager mark (public/brand/mark.svg): a week board with three shifts booked. The empty
+// slots take the text colour, so it works on the dark sidebar and sign-in panel.
+const BRAND_MARK = `<svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true">
+  <g fill="none" stroke="currentColor" stroke-opacity=".38" stroke-width="2">${[[4,6],[19,6],[34,6],[4,25],[34,25],[49,25],[4,44],[19,44],[49,44]]
+    .map(([x,y])=>`<rect x="${x}" y="${y}" width="12" height="14" rx="3"/>`).join("")}</g>
+  <rect x="49" y="6" width="12" height="14" rx="4" fill="#e0533a"/><rect x="19" y="25" width="12" height="14" rx="4" fill="#e39b12"/><rect x="34" y="44" width="12" height="14" rx="4" fill="#0e9483"/></svg>`;
 
 const DAY_NAMES = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 const TZ_LIST = ["America/New_York","America/Chicago","America/Denver","America/Los_Angeles",
@@ -18,6 +24,7 @@ const TABS = [
   { t:"swaps",   label:"Swaps",              tone:"rose",   blurb:"Shift trades and day swaps agents have agreed between themselves, waiting for your review." },
   { t:"coaches", label:"Coaches",            tone:"copper", blurb:"Share each LOB's agents out between its coaches, matched to each coach's schedule, and update their coach groups in Assembled." },
   { t:"push",    label:"Apply to Assembled", tone:"cobalt", blurb:"The last step: put the final assigned shifts on the Assembled staffing timeline." },
+  { t:"zoho",    label:"Apply to Zoho",      tone:"plum",   blurb:"Update each agent's schedule in Zoho (Employee Schedule Update in the time tracker) from their assigned shift." },
 ];
 const pad2 = n => String(n).padStart(2,"0");
 // Most shells an agent can pick. Keep in step with c_max_picks in supabase/save-functions.sql.
@@ -105,7 +112,7 @@ function renderLogin(){
   app.innerHTML = `
     <div class="login">
       <section class="login-art" aria-hidden="true">
-        <div class="brand"><span class="brand-mark"></span>Shift<br>Bidding</div>
+        <div class="brand">${BRAND_MARK}Shift<br>Manager</div>
         <h1>Pick your <em>shift</em>, in order of rank.</h1>
         <div class="timeline">
           ${bars.map(([c,x,w])=>`<span style="--c:var(--c-${c});--x:${x}%;--w:${w}%"></span>`).join("")}
@@ -122,6 +129,7 @@ function renderLogin(){
             <div id="pwStep" hidden>
               <label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" />
               <div id="pw2Wrap" hidden><label for="pw2">Confirm password</label><input id="pw2" type="password" autocomplete="new-password" /></div>
+              <label class="check"><input id="pwShow" type="checkbox" /> Show password</label>
             </div>
             <div class="actions">
               <button id="loginBtn" type="submit">Continue</button>
@@ -134,9 +142,15 @@ function renderLogin(){
     </div>`;
   el("#loginForm").onsubmit = e=>{ e.preventDefault(); loginNext(); };
   el("#backBtn").onclick = ()=> setLoginStage("email");
+  el("#pwShow").onchange = ()=> showLoginPasswords(el("#pwShow").checked);
   el("#email").focus();
 }
 function loginMsg(t,k){ el("#loginMsg").innerHTML = t ? `<div class="msg ${k}">${esc(t)}</div>` : ""; }
+// "Show password" shows both boxes (password and confirm) as plain text.
+function showLoginPasswords(show){
+  el("#pwShow").checked = show;
+  for(const id of ["#pw","#pw2"]) el(id).type = show ? "text" : "password";
+}
 
 // Sign-in is two steps: email first, then either the password (existing login) or creating one.
 // New logins are created by /api/setup-account for roster emails only, already confirmed,
@@ -156,6 +170,7 @@ function setLoginStage(stage){
   el("#loginTitle").textContent = setup ? "Create your password" : "Sign in";
   el("#loginBtn").textContent = stage === "email" ? "Continue" : setup ? "Create account and sign in" : "Sign in";
   el("#pw").value = ""; el("#pw2").value = "";
+  showLoginPasswords(false);
   if(askPw) el("#pw").focus(); else { loginMsg(""); el("#email").focus(); }
 }
 async function setupAccount(payload){
@@ -208,13 +223,17 @@ async function renderApp(){
   app.innerHTML = `
     <div class="shell" id="shell">
       <aside class="rail">
-        <div class="brand"><span class="brand-mark"></span>Shift<br>Bidding</div>
+        <div class="brand">${BRAND_MARK}Shift<br>Manager</div>
         <div id="railLob"></div>
         <nav class="tabs" id="railNav"></nav>
         <div class="rail-foot">
-          <span class="role-tag">${role}</span>
-          <span class="who">${esc(currentUser.email)}</span>
-          <div class="rail-actions">
+          <button class="acct" id="acctBtn" type="button" title="${esc(currentUser.email)}" aria-haspopup="true" aria-expanded="false" aria-controls="acctMenu">
+            <span class="acct-id"><span class="role-tag">${role}</span><span class="who">${esc(currentUser.email)}</span></span>
+            <svg class="acct-caret" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 10l4-4 4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <div class="rail-actions acct-menu" id="acctMenu">
+            <hr class="acct-sep" />
+            <button class="ghost small" id="themeBtn" type="button"></button>
             <button class="ghost small" id="pwBtn">Change password</button>
             <button class="ghost small" id="outBtn">Sign out</button>
           </div>
@@ -225,6 +244,21 @@ async function renderApp(){
     </div>`;
   el("#outBtn").onclick = signOut;
   el("#pwBtn").onclick = openPasswordBox;
+  // Colour theme switch (smTheme is in index.html): brand colours or the original warm ones, remembered per browser.
+  const themeBtn = el("#themeBtn");
+  const showTheme = t => { themeBtn.textContent = t === "classic" ? "Brand colours" : "Warm colours";
+    themeBtn.title = t === "classic" ? "Switch to the brand colour theme" : "Switch back to the original warm colour theme"; };
+  showTheme(smTheme());
+  themeBtn.onclick = () => showTheme(smTheme(smTheme() === "classic" ? "brand" : "classic"));
+  // Sidebar footer is one account button that opens a menu: the admin reports (PTO Capacity, Shrinkage, Admins, added
+  // by renderAdmin), then colours, password and sign out. Picking anything, clicking elsewhere or Escape closes it.
+  const acctMenu = (open) => { el("#acctMenu").classList.toggle("open", open); el("#acctBtn").setAttribute("aria-expanded", open); };
+  el("#acctBtn").onclick = () => acctMenu(!el("#acctMenu").classList.contains("open"));
+  el("#acctMenu").addEventListener("click", e => { if(e.target.closest("button")) acctMenu(false); });
+  document.addEventListener("click", e => { if(el("#acctMenu") && !e.target.closest(".rail-foot")) acctMenu(false); });
+  document.addEventListener("keydown", e => {
+    if(e.key === "Escape" && el("#acctMenu")?.classList.contains("open")){ acctMenu(false); el("#acctBtn").focus(); }
+  });
   if(isAdmin()) renderAdmin(); else renderAgent();
 }
 function openPasswordBox(){
@@ -259,10 +293,13 @@ async function changePassword(){
 
 // ---------------------------------------------------------------- ADMIN
 // Each LOB runs its own bid: every admin tab works on currentLob only.
-let adminTab = "agents";
+let adminTab = "home";
 let currentLob = "", adminLobs = [];
 const LOB_KEY = "shiftBidding.lob";
 const NON_BID_LOBS = ["Unassigned", "Multiple LOBs"];
+// The RTA team's own group (supabase/rta.sql): only admins with the "rta" permission can change it.
+const RTA_LOB = "RTA";
+const rtaLocked = ()=> currentLob === RTA_LOB && !can("rta");
 // ---- admin permissions (the admins table; see supabase/rls-policies.sql) ----
 // Every admin can view every tab; changing things needs the matching permission. The database
 // and the server check these too; here they only decide which controls are usable.
@@ -275,6 +312,7 @@ const PERMISSIONS = [
   { key:"push",    label:"Push to Assembled",      hint:"Apply schedules to Assembled (anyone can preview)" },
   { key:"manual",  label:"Manual assignment",      hint:"Assign a shift to an agent directly" },
   { key:"admins",  label:"Manage admins",          hint:"Add and remove admins and change these permissions" },
+  { key:"rta",     label:"RTA group & schedule",   hint:"Change the RTA group (people, shells, windows, assignments) and the RTA Schedule" },
 ];
 // What admins could do before permissions existed, and the default for a new admin.
 const STANDARD_PERMS = ["roster", "shells", "windows", "assign", "swaps", "push"];
@@ -293,27 +331,30 @@ async function loadMyPermissions(){
 }
 // Per tab: controls that need a permission. Without it they are disabled (the tab stays viewable).
 const PERMISSION_LOCKS = {
-  agents: [{ perm:"roster", sel:"#caFind, #caList button, input.rank-input, #syncBtn, #rankFile, #rankClear, #rankApply, #bulkBtn, #accomOn, #accomOff, #accomTier, #agentList .pick-one, #pickAll, #agentList button[data-reset], #agentList button[data-id]" }],
+  agents: [{ perm:"roster", sel:"#caFind, #caList button, input.rank-input, #syncBtn, #rankFile, #rankClear, #rankApply, #bulkBtn, #accomOn, #accomOff, #accomTier, #agentList .pick-one, #pickAll, #agentList button[data-reset], #agentList button[data-id], #agentList button[data-clear-bids]" },
+           { perm:"windows", sel:"#agentList button[data-clear-bids]" }],
   shifts: [{ perm:"shells", sel:"button, input, select, textarea", allow:"#shSort, #shShow, button[data-who], #shellCsvTemplate" }],
-  window: [{ perm:"windows", sel:"button, input, select" }],
+  window: [{ perm:"windows", sel:"button, input, select" }, { perm:"shells", sel:"#nbStart, #nbYes" }, { perm:"assign", sel:"#nbStart, #nbYes" }],
   assign: [{ perm:"assign", sel:"#runBtn" }],
   results:[{ perm:"assign", sel:"#pubBtn, #unpubBtn" }],
   swaps:  [{ perm:"swaps", sel:"button[data-act=approve], button[data-act=reject], button[data-trade-act], .swNote, .trNote" },
            { perm:"windows", sel:"#twSave, #twCloseNow, #twRemove, #twOpen, #twClose, #twFromBid" }],
-  push:   [{ perm:"push", sel:"#pushBtn" }],
-  coaches:[{ perm:"roster", sel:"#coachForm input, #coachForm select, #coachForm button, button[data-coach-edit], button[data-coach-del], #ctPlan, #ctShuffle, #ctSave, select.ct-move, #csCount, #csApply, #csOut select, #csOut input, #cgPub, #cgUnpub, #cbUse, #cbFind, #cbList button, #coachBid input.rank-input, button[data-cb-remove]" },
+  push:   [{ perm:"push", sel:"#pushBtn, #brApply, #brSettings input, #brSettings select, #brSettings button" }],
+  zoho:   [{ perm:"push", sel:"#zSend, #zSaveAll, input.z-name, button[data-z-pick]" }],
+  coaches:[{ perm:"roster", sel:"#leadCard input, #leadCard button:not(#leadPreview), #coachForm input, #coachForm select, #coachForm button, button[data-coach-edit], button[data-coach-del], #ctPlan, #ctShuffle, #ctSave, select.ct-move, #csCount, #csApply, #csOut select, #csOut input, #cgPub, #cgUnpub, #cbUse, #cbFind, #cbList button, #coachBid input.rank-input, button[data-cb-remove]" },
            { perm:"push", sel:"#ctApply" }, { perm:"shells", sel:"#cbCreate" },
            { perm:"windows", sel:"#cbwSave, #cbwClose, #cbwOpen, #cbwCloseAt" }, { perm:"assign", sel:"#cbAssign, #cbReset" }],
 };
 let lockObserver = null;
 function applyPermissionLocks(tabKey){
   if(lockObserver){ lockObserver.disconnect(); lockObserver = null; }
-  const rules = (PERMISSION_LOCKS[tabKey] || []).filter(r=>!can(r.perm));
+  const rules = (PERMISSION_LOCKS[tabKey] || []).filter(r=>!can(r.perm) || rtaLocked());
   const panel = el("#panel");
   if(!rules.length || !panel) return;
   const names = rules.map(r=>PERMISSIONS.find(p=>p.key === r.perm).label);
   panel.insertAdjacentHTML("beforebegin",
-    `<div class="msg warn perm-note">You can view this tab, but changing ${esc(names.join(" or "))} needs a permission you do not have. Ask an admin who can manage admins.</div>`);
+    rtaLocked() ? `<div class="msg warn perm-note">You can view the RTA group, but only admins with the RTA permission can change it.</div>`
+      : `<div class="msg warn perm-note">You can view this tab, but changing ${esc(names.join(" or "))} needs a permission you do not have. Ask an admin who can manage admins.</div>`);
   const lock = ()=> rules.forEach(r=> panel.querySelectorAll(r.sel).forEach(x=>{
     if(r.allow && x.matches(r.allow)) return;
     if(!x.disabled){ x.disabled = true; x.title = "You do not have permission to change this"; }
@@ -324,17 +365,46 @@ function applyPermissionLocks(tabKey){
 }
 // The Admins screen is not one of the numbered steps, so it is reached from the sidebar footer.
 const ADMINS_TAB = { t:"admins", label:"Admins", tone:"slate", blurb:"Who can use the admin screens, and what each admin can change." };
+// PTO Capacity is not a bid step either, so it is reached from the sidebar footer too.
+// Shrinkage is a report too, so it sits in the sidebar footer next to PTO Capacity.
+const SHRINK_TAB = { t:"shrink", label:"Shrinkage", tone:"rose", blurb:"Unplanned absence each day as a share of scheduled hours, by LOB. Click a cell to see who was out." };
+// The BFCM Team OT contest leaderboard is another report in the sidebar footer menu.
+const OTC_TAB = { t:"otc", label:"OT Contest", tone:"amber", blurb:"BFCM Team OT Contest: each coach's team ranked by OT hours per head within Sales, Support and Specialty." };
+const RTA_TAB = { t:"rta", label:"RTA Schedule", tone:"slate", blurb:"The RTA team's week: each person's shift, rest days and day changes." };
+const PTO_TAB = { t:"pto", label:"PTO Capacity", tone:"teal", blurb:"How many agents each LOB can have on PTO each day, how many already are, and how many slots are left." };
 async function renderAdmin(){
   if(myPerms === null) await loadMyPermissions();
   if(adminTab === "admins" && !can("admins")) adminTab = "agents";
-  const i = adminTab === "admins" ? TABS.length : TABS.findIndex(x=>x.t===adminTab), tab = adminTab === "admins" ? ADMINS_TAB : TABS[i];
+  const special = { admins:ADMINS_TAB, pto:PTO_TAB, shrink:SHRINK_TAB, otc:OTC_TAB, rta:RTA_TAB, home:HOME_TAB }[adminTab];
+  const i = adminTab === "admins" ? TABS.length : adminTab === "pto" ? TABS.length + 1 : adminTab === "shrink" ? TABS.length + 2 : adminTab === "otc" ? TABS.length + 3 : adminTab === "rta" ? TABS.length + 4 : adminTab === "home" ? -1 : TABS.findIndex(x=>x.t===adminTab), tab = special || TABS[i];
   const foot = document.querySelector(".rail-actions");
   if(foot && can("admins") && !el("#adminsBtn")){
     foot.insertAdjacentHTML("afterbegin", `<button class="ghost small" id="adminsBtn" type="button">Admins</button>`);
     el("#adminsBtn").onclick = ()=>{ if(!leaveUnsavedOk()) return; adminTab = "admins"; renderAdmin(); };
   }
+  if(foot && !el("#ptoBtn")){
+    foot.insertAdjacentHTML("afterbegin", `<button class="ghost small" id="ptoBtn" type="button">PTO Capacity</button>`);
+    el("#ptoBtn").onclick = ()=>{ if(!leaveUnsavedOk()) return; adminTab = "pto"; renderAdmin(); };
+  }
+  if(el("#ptoBtn") && !el("#shrinkBtn")){
+    el("#ptoBtn").insertAdjacentHTML("afterend", `<button class="ghost small" id="shrinkBtn" type="button">Shrinkage</button>`);
+    el("#shrinkBtn").onclick = ()=>{ if(!leaveUnsavedOk()) return; adminTab = "shrink"; renderAdmin(); };
+  }
+  if(el("#shrinkBtn") && !el("#otcBtn")){
+    el("#shrinkBtn").insertAdjacentHTML("afterend", `<button class="ghost small" id="otcBtn" type="button">OT Contest</button>`);
+    el("#otcBtn").onclick = ()=>{ if(!leaveUnsavedOk()) return; adminTab = "otc"; renderAdmin(); };
+  }
+  if(el("#otcBtn") && !el("#rtaBtn")){
+    el("#otcBtn").insertAdjacentHTML("afterend", `<button class="ghost small" id="rtaBtn" type="button">RTA Schedule</button>`);
+    el("#rtaBtn").onclick = ()=>{ if(!leaveUnsavedOk()) return; adminTab = "rta"; renderAdmin(); };
+  }
+  if(el("#rtaBtn")) el("#rtaBtn").classList.toggle("active", adminTab === "rta");
+  if(el("#ptoBtn")) el("#ptoBtn").classList.toggle("active", adminTab === "pto");
+  if(el("#shrinkBtn")) el("#shrinkBtn").classList.toggle("active", adminTab === "shrink");
+  if(el("#otcBtn")) el("#otcBtn").classList.toggle("active", adminTab === "otc");
   if(el("#adminsBtn")) el("#adminsBtn").classList.toggle("active", adminTab === "admins");
   el("#shell").style.setProperty("--tone", `var(--c-${tab.tone})`);
+  el("#view").classList.toggle("pto-wide", adminTab === "pto" || adminTab === "shrink" || adminTab === "rta" || adminTab === "home");
   adminLobs = (await getLobs(true)).filter(l=>!isCoachLob(l));
   if(!adminLobs.includes(currentLob)){
     let saved = ""; try{ saved = localStorage.getItem(LOB_KEY) || ""; }catch{}
@@ -352,7 +422,10 @@ async function renderAdmin(){
     try{ localStorage.setItem(LOB_KEY, currentLob); }catch{}
     renderAdmin();
   };
-  el("#railNav").innerHTML = TABS.map((x,n)=>`
+  el("#railNav").innerHTML = `
+    <button data-t="home" class="rail-home ${adminTab==="home"?"active":""}" style="--tab:var(--c-teal)">
+      <span class="tab-num" aria-hidden="true">⌂</span>Home
+    </button>` + TABS.map((x,n)=>`
     <button data-t="${x.t}" class="${x.t===adminTab?"active":""}" style="--tab:var(--c-${x.tone})">
       <span class="tab-num">${pad2(n+1)}</span>${x.label}
     </button>`).join("");
@@ -363,28 +436,1329 @@ async function renderAdmin(){
   markPendingSwaps();
   el("#view").innerHTML = `
     <div class="panel-head">
-      <span class="panel-num">${pad2(i+1)}</span>
+      <span class="panel-num">${adminTab === "home" ? "⌂" : pad2(i+1)}</span>
       <h1><span>${tab.label}</span></h1>
-      <p>${currentLob && adminTab !== "admins" ? `<b class="lob-chip">${esc(currentLob)}</b>` : ""}${tab.blurb}</p>
+      <p>${currentLob && !special ? `<b class="lob-chip">${esc(currentLob)}</b>` : ""}${tab.blurb}</p>
     </div>
     <div id="panel"></div>`;
   if(adminTab === "admins"){ adminAdmins(); return; }
+  if(adminTab === "pto"){ adminPto(); return; }
+  if(adminTab === "shrink"){ adminShrinkage(); return; }
+  if(adminTab === "otc"){ adminOtContest(); return; }
+  if(adminTab === "rta"){ adminRtaSchedule(); return; }
+  if(adminTab === "home"){ adminHome(); return; }
   if(adminTab !== "agents" && !currentLob){
     el("#panel").innerHTML = `<div class="card layer span-8"><h2>No LOBs yet</h2>
       <p class="muted">Sync agents from Assembled on the Agents tab first. Each LOB then gets its own ranks, shift shells, bid window and results.</p></div>`;
     return;
   }
+  if(currentLob === RTA_LOB && ["push", "zoho", "coaches", "swaps"].includes(adminTab)){
+    el("#panel").innerHTML = `<div class="card layer span-8"><h2>Not used for the RTA group</h2>
+      <p class="muted">The RTA group has no schedules in Assembled or Zoho, coach groups or swaps. Its schedule is on the RTA Schedule page.</p>
+      <div class="actions"><button class="ghost small" id="toRtaSchedule" type="button">Open the RTA Schedule</button></div></div>`;
+    el("#toRtaSchedule").onclick = ()=>{ adminTab = "rta"; renderAdmin(); };
+    return;
+  }
   ({agents:adminAgents, shifts:adminShifts, window:adminWindow,
-    assign:adminAssign, results:adminResults, push:adminPush, swaps:adminSwaps, coaches:adminCoaches})[adminTab]();
+    assign:adminAssign, results:adminResults, push:adminPush, swaps:adminSwaps, coaches:adminCoaches, zoho:adminZoho})[adminTab]();
   applyPermissionLocks(adminTab);
 }
 
 // ---- Admins screen (only for admins with "Manage admins")
+// ---------------------------------------------------------------- HOME
+// The admin landing page: what needs attention today across every bid group, each group's progress,
+// the RTAs on today, and shortcuts to the reports. Read only; everything comes from Supabase.
+const HOME_TAB = { t:"home", label:"Home", tone:"teal", blurb:"What needs you today across every bid group, and shortcuts to the reports." };
+const homeFirstName = ()=>{ const w = String(currentUser.email || "").split("@")[0].split(/[._-]/)[0]; return w ? w[0].toUpperCase() + w.slice(1) : "there"; };
+const homeGreeting = ()=>{ const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"; };
+const homeWhen = t => new Date(t).toLocaleString("en-US", { timeZone:APP_TZ, month:"short", day:"numeric", hour:"numeric", minute:"2-digit" });
+
+async function adminHome(){
+  const today = ptoToday();
+  el("#panel").innerHTML = `
+    <section class="home-hero">
+      <div>
+        <p class="home-date">${esc(ptoFmt(today, { weekday:"long", month:"long", day:"numeric", year:"numeric" }))} · ET</p>
+        <h2>${esc(homeGreeting())}, ${esc(homeFirstName())}</h2>
+        <p class="home-sub">Here's what's happening across Shift Manager today.</p>
+      </div>
+    </section>
+    <div class="home-tiles" id="homeTiles">${[1,2,3,4].map(()=>`<div class="home-tile is-loading"><span class="home-num">–</span><span class="home-label">Loading…</span></div>`).join("")}</div>
+    <div class="card home-lobs"><div class="home-card-head"><h2>Bid groups at a glance</h2><span class="muted">Click a group to open it</span></div><div id="homeLobs"><p class="muted">Loading…</p></div></div>
+    <aside class="card home-rta"><div class="home-card-head"><h2>RTAs today</h2><button class="ghost small" id="homeToRta" type="button">RTA Schedule</button></div><div id="homeRta"><p class="muted">Loading…</p></div></aside>
+    <div class="card home-links"><h2>Reports</h2><div class="home-link-grid">
+      ${[["pto", "PTO Capacity", "Slots left per LOB per day, and the pending requests to approve.", "teal"],
+         ["shrink", "Shrinkage", "Unplanned absence each day as a share of scheduled hours.", "rose"],
+         ["otc", "OT Contest", "Each coach's team ranked by OT hours per head.", "amber"],
+         ["rta", "RTA Schedule", "The RTA team's week: shifts, rest days and day changes.", "slate"]]
+        .map(([t, label, text, tone])=>`<button class="home-link" data-go="${t}" type="button" style="--lk:var(--c-${tone})"><b>${label}</b><span>${text}</span></button>`).join("")}
+    </div></div>`;
+  el("#homeToRta").onclick = ()=>{ adminTab = "rta"; renderAdmin(); };
+  el("#panel").querySelectorAll("[data-go]").forEach(b=>{ b.onclick = ()=>{ adminTab = b.dataset.go; renderAdmin(); }; });
+  loadHomeOverview();
+  loadHomeRta(today);
+}
+
+async function loadHomeOverview(){
+  const [ag, sh, win, asg, pub, swaps] = await Promise.all([
+    sb.from("agents").select("lob,excluded"),
+    sb.from("shift_shells").select("lob,archived_at"),
+    sb.from("bid_windows").select("lob,opens_at,closes_at"),
+    sb.from("assignments").select("pushed_at, agents(lob,excluded)"),
+    sb.from("published_results").select("lob"),
+    pendingSwapCounts().catch(()=>({})),
+  ]);
+  if(!el("#homeTiles")) return;
+  const bad = [ag, sh, win, asg].find(r=>r.error);
+  if(bad){ el("#homeLobs").innerHTML = `<div class="msg err">${esc(bad.error.message)}</div>`; return; }
+  const now = Date.now(), published = new Set((pub.data || []).map(p=>p.lob));
+  const lobs = [...new Set([...ag.data.map(a=>a.lob), ...sh.data.map(s=>s.lob)].filter(l=>l && !NON_BID_LOBS.includes(l)))].sort((a, b)=>
+    isCoachLob(a) - isCoachLob(b) || (a === RTA_LOB) - (b === RTA_LOB) || a.localeCompare(b));
+  const by = lob => {
+    const agents = ag.data.filter(a=>a.lob === lob && !a.excluded).length;
+    const shells = sh.data.filter(s=>s.lob === lob && !s.archived_at).length;
+    const w = win.data.find(x=>x.lob === lob);
+    const rows = asg.data.filter(a=>a.agents && a.agents.lob === lob && !a.agents.excluded);
+    const pushed = rows.filter(a=>a.pushed_at).length;
+    const open = w && now >= Date.parse(w.opens_at) && now < Date.parse(w.closes_at);
+    const windowText = !w ? `<span class="muted">No window</span>`
+      : open ? `<span class="home-pill ok">Open</span> closes ${esc(homeWhen(w.closes_at))}`
+      : now < Date.parse(w.opens_at) ? `<span class="home-pill warn">Opens</span> ${esc(homeWhen(w.opens_at))}`
+      : `<span class="muted">Closed ${esc(homeWhen(w.closes_at))}</span>`;
+    return { lob, agents, shells, assigned:rows.length, pushed, open, windowText, published: published.has(lob), swaps: swaps[lob] || 0 };
+  };
+  const groups = lobs.map(by).filter(g=>g.agents || g.shells || g.assigned);   // skip groups nobody is in
+  const totalSwaps = Object.values(swaps).reduce((a, b)=>a + b, 0);
+  const openNow = groups.filter(g=>g.open);
+  const unpublished = groups.filter(g=>g.assigned && !g.published && g.lob !== RTA_LOB);
+  const toPush = groups.filter(g=>g.published && g.assigned > g.pushed && g.lob !== RTA_LOB && !isCoachLob(g.lob));
+  const tile = (num, label, sub, tone, go) => `<button class="home-tile" type="button" style="--tt:var(--c-${tone})" ${go ? `data-tile="${go}"` : ""}>
+      <span class="home-num">${num}</span><span class="home-label">${label}</span><span class="home-tsub">${sub}</span></button>`;
+  el("#homeTiles").innerHTML = [
+    tile(totalSwaps, "Swaps & trades waiting", totalSwaps ? Object.entries(swaps).map(([l, n])=>`${esc(l)} ${n}`).join(" · ") : "Nothing to approve", totalSwaps ? "coral" : "moss",
+      totalSwaps ? `swaps|${Object.keys(swaps)[0]}` : ""),
+    tile(openNow.length, `Bid window${openNow.length === 1 ? "" : "s"} open now`, openNow.length ? openNow.map(g=>esc(g.lob)).join(" · ") : "None open", openNow.length ? "violet" : "slate",
+      openNow.length ? `window|${openNow[0].lob}` : ""),
+    tile(unpublished.length, "Results not published", unpublished.length ? unpublished.map(g=>esc(g.lob)).join(" · ") : "All published", unpublished.length ? "amber" : "moss",
+      unpublished.length ? `results|${unpublished[0].lob}` : ""),
+    tile(toPush.reduce((a, g)=>a + g.assigned - g.pushed, 0), "Shifts not in Assembled yet", toPush.length ? toPush.map(g=>`${esc(g.lob)} ${g.assigned - g.pushed}`).join(" · ") : "Everything published is pushed", toPush.length ? "cobalt" : "moss",
+      toPush.length ? `push|${toPush[0].lob}` : ""),
+  ].join("");
+  el("#homeTiles").querySelectorAll("[data-tile]").forEach(b=>{ b.onclick = ()=>{ const [t, lob] = b.dataset.tile.split("|"); homeOpen(lob, t); }; });
+
+  el("#homeLobs").innerHTML = !groups.length ? `<p class="muted">No bid groups yet. Sync agents from Assembled on the Agents tab.</p>`
+    : `<div class="home-scroll"><table class="home-table"><thead><tr><th>Group</th><th>Agents</th><th>Shells</th><th>Bid window</th><th>Results</th><th>In Assembled</th></tr></thead><tbody>
+      ${groups.map(g=>`<tr data-lob="${esc(g.lob)}" tabindex="0">
+        <td><b>${esc(g.lob)}</b>${g.swaps ? ` <span class="home-pill warn" title="Swaps and trades waiting">${g.swaps} waiting</span>` : ""}</td>
+        <td>${g.agents}</td><td>${g.shells}</td><td>${g.windowText}</td>
+        <td>${!g.assigned ? `<span class="muted">None yet</span>` : `${g.assigned} assigned ${g.published ? `<span class="home-pill ok">Published</span>` : `<span class="home-pill warn">Not published</span>`}`}</td>
+        <td>${g.lob === RTA_LOB || isCoachLob(g.lob) ? `<span class="muted">n/a</span>` : !g.assigned ? `<span class="muted">–</span>`
+          : `<span class="home-bar" title="${g.pushed} of ${g.assigned}"><i style="width:${Math.round(100 * g.pushed / g.assigned)}%"></i></span> ${g.pushed}/${g.assigned}`}</td>
+      </tr>`).join("")}</tbody></table></div>`;
+  el("#homeLobs").querySelectorAll("tr[data-lob]").forEach(tr=>{
+    const go = ()=> homeOpen(tr.dataset.lob, "agents");
+    tr.onclick = go; tr.onkeydown = e=>{ if(e.key === "Enter") go(); };
+  });
+}
+// Opens a bid group's tab (coach groups open on their LOB's Coaches tab).
+function homeOpen(lob, tab){
+  if(isCoachLob(lob)){ lob = baseLobOf(lob); tab = "coaches"; }
+  currentLob = lob; try{ localStorage.setItem(LOB_KEY, lob); }catch{}
+  adminTab = tab; renderAdmin();
+}
+
+async function loadHomeRta(today){
+  const box = el("#homeRta");
+  const m = await sb.from("agents").select("id,name").eq("lob", RTA_LOB).eq("excluded", false);
+  if(!el("#homeRta")) return;
+  if(m.error || !m.data.length){ box.innerHTML = `<p class="muted">${m.error ? esc(m.error.message) : "No one is in the RTA group yet."}</p>`; return; }
+  const ids = m.data.map(x=>x.id);
+  const [people, asg, man, ch] = await Promise.all([
+    sb.from("rta_people").select("agent_id,role,sort_order,shift_id"),
+    sb.from("assignments").select("agent_id,shift_id").in("agent_id", ids),
+    sb.from("manual_assignments").select("agent_id,shift_id").in("agent_id", ids),
+    sb.from("rta_day_changes").select("agent_id,date,kind,start_local,end_local,note").eq("date", today),
+  ]);
+  const shellIds = [...new Set([...(people.data || []), ...(asg.data || []), ...(man.data || [])].map(x=>x.shift_id).filter(x=>x != null))];
+  const sh = shellIds.length ? await sb.from("shift_shells").select("id,days,start_local,end_local").in("id", shellIds) : { data:[] };
+  if(!el("#homeRta")) return;
+  const rows = RtaSchedule.orderRows(m.data, people.data || [], asg.data || [], man.data || [], Object.fromEntries((sh.data || []).map(s=>[s.id, s])));
+  const changes = Object.fromEntries((ch.data || []).map(c=>[c.agent_id, c]));
+  const cells = rows.map(r=>({ r, c: RtaSchedule.cellFor({ shell:r.shell, change:changes[r.agent.id], date:today }), note:(changes[r.agent.id] || {}).note }));
+  const working = cells.filter(x=>["SHIFT", "HOURS", "RDOT", "HDRDOT"].includes(x.c.kind));
+  const waiting = can("rta") ? await sb.from("rta_requests").select("id", { count:"exact", head:true }).eq("status", "pending") : null;
+  if(!el("#homeRta")) return;
+  const nWaiting = waiting && !waiting.error ? waiting.count || 0 : 0;
+  box.innerHTML = `${nWaiting ? `<p class="home-rta-req"><button class="ghost small" id="homeRtaReq" type="button">${nWaiting} RTA request${nWaiting === 1 ? "" : "s"} waiting</button></p>` : ""}
+    <p class="home-rta-count"><b>${working.length}</b> of ${cells.length} working today</p>
+    <ul class="home-rta-list">${cells.map(x=>`<li><span>${esc(x.r.agent.name)}${x.r.role !== "RTA" ? ` <small>${esc(x.r.role)}</small>` : ""}</span>
+      <span class="rta-cell rta-k-${x.c.kind.toLowerCase()}${x.note ? " rta-has-note" : ""}"${x.note ? ` title="Note: ${esc(x.note)}"` : ""}>${esc(x.c.text)}</span></li>`).join("")}</ul>`;
+  if(el("#homeRtaReq")) el("#homeRtaReq").onclick = ()=>{ adminTab = "rta"; renderAdmin(); };
+}
+
+// ---------------------------------------------------------------- RTA SCHEDULE
+// The RTA team's week (supabase/rta.sql; cell logic in public/rta-schedule.js): each person's shift from
+// the shell the schedule uses, RD on days off, and one-day changes on top. Every admin can view; admins
+// with the "rta" permission add people, set roles and order, and change days.
+let rtaWeek = null, rtaState = null, rtaEditing = null;
+const RTA_DAY_KINDS = ["RD", "VL", "HDVL", "A", "RDOT", "HDRDOT"];
+const RTA_KIND_TITLES = { RD:"Rest day", VL:"Vacation leave", HDVL:"Half-day vacation leave", A:"Absent or sick leave",
+  RDOT:"Rest day overtime", HDRDOT:"Half-day rest day overtime" };
+const rtaMissing = e => /rta_people|rta_day_changes|does not exist|schema cache/i.test(String(e && e.message));
+// RTAs without the permission can request changes on their own row; an "rta" admin approves or denies.
+const rtaMe = ()=> String(currentUser.email || "").toLowerCase();
+const rtaIsMine = row => !!row && String(row.agent.email || "").toLowerCase() === rtaMe();
+
+async function adminRtaSchedule(){
+  if(!rtaWeek) rtaWeek = ptoMonday(ptoToday());
+  const edit = can("rta");
+  el("#panel").innerHTML = `
+    ${weekBarHtml("rta")}
+    <div class="card rta-card">
+      <div id="rtaGrid"><p class="muted">Loading the RTA schedule…</p></div>
+      <div id="rtaEdit" class="rta-edit" hidden></div>
+      <div id="rtaMsg"></div>
+    </div>
+    <div class="card rta-card rta-requests" id="rtaRequests" hidden></div>
+    ${edit ? `<div class="card rta-card rta-team">
+      <div class="rta-team-head">
+        <div><h2>RTA team</h2>
+          <p class="muted">Usual shifts come from the RTA group's shift shells. Set them up and assign them on its tabs, then click "Use these results on the RTA Schedule" on its Results tab.</p></div>
+        <div class="rta-team-links"><button class="ghost small" id="rtaToShells" type="button">RTA shift shells</button>
+          <button class="ghost small" id="rtaToResults" type="button">RTA results</button></div>
+      </div>
+      <div class="rta-team-add">
+        <label for="rtaFind">Add a person</label>
+        <input type="search" id="rtaFind" placeholder="Search by name or email" autocomplete="off">
+      </div>
+      <div id="rtaFound"></div>
+      <div id="rtaTeamMsg"></div>
+    </div>` : `<p class="muted rta-foot" id="rtaFoot">Only admins with the RTA permission can change this schedule.</p>`}`;
+  const go = week => { rtaWeek = week; rtaEditing = null; loadRta(); };
+  el("#rtaPrev").onclick = ()=> go(ptoAddDays(rtaWeek, -7));
+  el("#rtaNext").onclick = ()=> go(ptoAddDays(rtaWeek, 7));
+  el("#rtaThis").onclick = ()=> go(ptoMonday(ptoToday()));
+  wireWeekBar({ p:"rta", getWeek: ()=> rtaWeek, go, reload: loadRta, alive: ()=> !!el("#rtaGrid") });
+  if(el("#rtaRefresh")) el("#rtaRefresh").title = "Reload the RTA schedule now (it also refreshes every 10 minutes)";
+  if(edit) wireRtaTeam();
+  loadRta();
+}
+
+async function loadRta(){
+  const week = rtaWeek, dates = RtaSchedule.weekDates(week);
+  el("#rtaWeekLabel").innerHTML = `Week of <b>${esc(ptoFmt(week, { month:"short", day:"numeric" }))} – ${esc(ptoFmt(dates[6], { month:"short", day:"numeric", year:"numeric" }))}</b>`;
+  el("#rtaThis").disabled = week === ptoMonday(ptoToday());
+  const fail = e => { if(el("#rtaGrid")) el("#rtaGrid").innerHTML = `<div class="msg err">${rtaMissing(e) ? "The RTA tables are not in the database yet. Run supabase/rta.sql in Supabase first." : esc(e.message || e)}</div>`; };
+  const m = await sb.from("agents").select("id,name,email").eq("lob", RTA_LOB).eq("excluded", false).order("name");
+  if(m.error) return fail(m.error);
+  const members = m.data || [], ids = members.map(x=>x.id);
+  const none = { data:[], error:null };
+  const [people, asg, man, changes, reqs] = await Promise.all([
+    sb.from("rta_people").select("agent_id,role,sort_order,shift_id"),
+    ids.length ? sb.from("assignments").select("agent_id,shift_id").in("agent_id", ids) : none,
+    ids.length ? sb.from("manual_assignments").select("agent_id,shift_id").in("agent_id", ids) : none,
+    sb.from("rta_day_changes").select("agent_id,date,kind,start_local,end_local,note").gte("date", dates[0]).lte("date", dates[6]),
+    sb.from("rta_requests").select("id,agent_id,date,kind,start_local,end_local,note,requested_by,requested_at")
+      .eq("status", "pending").gte("date", dates[0]).lte("date", dates[6]),
+  ]);
+  const bad = [people, asg, man, changes].find(r=>r.error);
+  if(bad) return fail(bad.error);
+  const shellIds = [...new Set([...people.data, ...asg.data, ...man.data].map(x=>x.shift_id).filter(x=>x != null))];
+  const sh = shellIds.length ? await sb.from("shift_shells").select("id,days,start_local,end_local,schedule").in("id", shellIds) : none;
+  if(sh.error) return fail(sh.error);
+  if(week !== rtaWeek || !el("#rtaGrid")) return;
+  const shellsById = Object.fromEntries(sh.data.map(s=>[s.id, s]));
+  rtaState = { week, dates, members, people: people.data,
+    rows: RtaSchedule.orderRows(members, people.data, asg.data, man.data, shellsById),
+    changes: Object.fromEntries(changes.data.map(c=>[`${c.agent_id}|${c.date}`, c])),
+    // Requests need the updated rta.sql; without it the page works as before.
+    requestsOn: !reqs.error,
+    requests: reqs.error ? {} : Object.fromEntries(reqs.data.map(q=>[`${q.agent_id}|${q.date}`, q])) };
+  const mine = rtaState.rows.find(rtaIsMine);
+  if(el("#rtaFoot") && mine && rtaState.requestsOn) el("#rtaFoot").textContent = "Click one of your days to request a change. Requests wait for approval by an admin with the RTA permission.";
+  wfStamp("rta");
+  renderRta();
+  loadRtaRequests();
+}
+
+function renderRta(){
+  const s = rtaState, grid = el("#rtaGrid");
+  if(!s || !grid) return;
+  const edit = can("rta"), today = ptoToday();
+  if(!s.rows.length){
+    grid.innerHTML = `<p class="muted pto-empty">No one is in the RTA group yet.${edit ? " Add people in RTA team below." : ""}</p>`;
+    el("#rtaEdit").hidden = true;
+    return;
+  }
+  const head = s.dates.map(d=>`<th class="${d === today ? "rta-today" : ""}">${esc(ptoFmt(d, { weekday:"short" }))}<small>${esc(ptoFmt(d, { month:"numeric", day:"numeric" }))}</small></th>`).join("");
+  grid.innerHTML = `<div class="rta-scroll"><table class="rta-table"><colgroup><col class="rta-col-name"><col class="rta-col-role">${s.dates.map(()=>"<col>").join("")}</colgroup>
+    <thead><tr><th>Name</th><th>Role</th>${head}</tr></thead><tbody>
+    ${s.rows.map(r=>`<tr data-agent="${r.agent.id}"${edit ? ` class="rta-drag-row" title="Drag the row to move ${esc(r.agent.name)} up or down"` : ""}>
+      <td class="rta-name"><div class="rta-name-in">${edit ? `<span class="rta-grip" aria-hidden="true">⠿</span>` : ""}<b>${esc(r.agent.name)}</b>${edit
+        ? `<button class="rta-x" data-remove type="button" title="Take ${esc(r.agent.name)} out of the RTA group" aria-label="Remove ${esc(r.agent.name)}">×</button>` : ""}</div></td>
+      <td class="rta-role">${edit ? `<input class="rta-role-in" value="${esc(r.role)}" aria-label="Role of ${esc(r.agent.name)}" maxlength="40">` : esc(r.role)}</td>
+      ${s.dates.map(d=>{
+        const key = `${r.agent.id}|${d}`, req = s.requests[key];
+        const c = RtaSchedule.cellFor({ shell:r.shell, change:s.changes[key], date:d });
+        const on = rtaEditing && rtaEditing.agentId === r.agent.id && rtaEditing.date === d;
+        const note = (s.changes[key] || {}).note || "";
+        const day = ptoFmt(d, { weekday:"short", month:"short", day:"numeric" });
+        const clickable = edit || (s.requestsOn && rtaIsMine(r));
+        const what = [req && `Requested: ${RtaSchedule.requestText(req).slice(0, -1)}, waiting for approval${req.note ? ` (${req.note})` : ""}`,
+          `${req ? "Now: " : ""}${RTA_KIND_TITLES[c.kind] || c.text}`, note && `Note: ${note}`].filter(Boolean).join("\n");
+        const title = [edit ? `Change ${r.agent.name} on ${day}` : clickable ? `Request a change on ${day}` : "", what].filter(Boolean).join("\n");
+        const kind = req ? req.kind.toLowerCase() : c.kind.toLowerCase();
+        return `<td class="rta-cell rta-k-${kind}${req ? " rta-pending" : ""}${note ? " rta-has-note" : ""}${d === today ? " rta-today" : ""}${on ? " rta-on" : ""}" data-date="${d}"
+          ${clickable ? `tabindex="0" role="button"` : ""}${title ? ` title="${esc(title)}"` : ""}>${esc(req ? RtaSchedule.requestText(req) : c.text)}</td>`;
+      }).join("")}
+    </tr>`).join("")}</tbody></table></div>`;
+  wireRtaCells();
+  if(edit) wireRtaGrid();
+  renderRtaEdit();
+}
+
+// Clicking a day: the editor for "rta" admins, the request form for the RTA on their own row.
+function wireRtaCells(){
+  el("#rtaGrid").querySelectorAll("td.rta-cell[role=button]").forEach(td=>{
+    const open = ()=>{ rtaEditing = { agentId: Number(td.closest("tr").dataset.agent), date: td.dataset.date }; renderRta(); };
+    td.onclick = ()=>{ if(!rtaSuppressClick) open(); };
+    td.onkeydown = e=>{ if(e.key === "Enter" || e.key === " "){ e.preventDefault(); open(); } };
+  });
+}
+
+function wireRtaGrid(){
+  const grid = el("#rtaGrid");
+  grid.querySelectorAll("input.rta-role-in").forEach(inp=>{
+    inp.onchange = async ()=>{
+      const agentId = Number(inp.closest("tr").dataset.agent);
+      const { error } = await sb.from("rta_people").upsert({ agent_id:agentId, role:inp.value.trim() || null, updated_at:new Date().toISOString() }, { onConflict:"agent_id" });
+      rtaNote(error ? `<div class="msg err">${esc(error.message)}</div>` : "");
+      if(!error){ const p = rtaState.rows.find(r=>r.agent.id === agentId); if(p) p.role = inp.value.trim() || "RTA"; }
+    };
+  });
+  wireRtaDrag(grid);
+  grid.querySelectorAll("button[data-remove]").forEach(b=>{ b.onclick = async ()=>{
+    const r = rtaState.rows.find(x=>x.agent.id === Number(b.closest("tr").dataset.agent));
+    if(!r || !confirm(`Take ${r.agent.name} out of the RTA group?\n\nThey leave this schedule. Their day changes are kept, and you can add them back later.`)) return;
+    const { error } = await sb.from("agents").update({ excluded:true }).eq("id", r.agent.id);
+    if(error) return rtaNote(`<div class="msg err">${esc(error.message)}</div>`);
+    loadRta();
+  }; });
+}
+
+// Drag a row (anywhere but its inputs and buttons) to change the order. A drag starts after the pointer
+// moves 6px, so a plain click on a day still opens the day editor.
+let rtaDrag = null, rtaSuppressClick = false;
+function wireRtaDrag(grid){
+  const rows = ()=> [...grid.querySelectorAll("tbody tr[data-agent]")];
+  const unmark = ()=> rows().forEach(tr=>tr.classList.remove("rta-drop-before", "rta-drop-after", "rta-dragging"));
+  grid.onpointerdown = e=>{
+    const tr = e.target.closest("tbody tr[data-agent]");
+    if(!tr || e.button !== 0 || e.target.closest("input, button, select, textarea, a")) return;
+    rtaDrag = { tr, y:e.clientY, on:false, pointerId:e.pointerId, from:rows().indexOf(tr), to:null };
+  };
+  grid.onpointermove = e=>{
+    const d = rtaDrag;
+    if(!d || e.pointerId !== d.pointerId) return;
+    if(!d.on){
+      if(Math.abs(e.clientY - d.y) < 6) return;
+      d.on = true;
+      d.tr.classList.add("rta-dragging");
+      document.body.classList.add("rta-drag-active");
+      try{ d.tr.setPointerCapture(e.pointerId); }catch{}
+    }
+    e.preventDefault();
+    const list = rows();
+    let to = list.length;                       // insert before this row; list.length = after the last
+    for(let i = 0; i < list.length; i++){ const b = list[i].getBoundingClientRect(); if(e.clientY < b.top + b.height / 2){ to = i; break; } }
+    list.forEach(tr=>tr.classList.remove("rta-drop-before", "rta-drop-after"));
+    if(to < list.length) list[to].classList.add("rta-drop-before"); else list[list.length - 1].classList.add("rta-drop-after");
+    d.to = to;
+  };
+  const end = async e=>{
+    const d = rtaDrag;
+    if(!d || e.pointerId !== d.pointerId) return;
+    rtaDrag = null;
+    document.body.classList.remove("rta-drag-active");
+    if(!d.on) return;                            // a plain click
+    rtaSuppressClick = true; setTimeout(()=>{ rtaSuppressClick = false; }, 0);
+    unmark();
+    if(d.to === null) return;
+    const target = d.to > d.from ? d.to - 1 : d.to;
+    if(target === d.from) return;
+    const order = RtaSchedule.reorder(rtaState.rows.map(r=>r.agent.id), d.from, target);
+    rtaState.rows = order.map(id=>rtaState.rows.find(r=>r.agent.id === id));
+    renderRta();                                 // show the new order straight away, then save it
+    const { error } = await sb.from("rta_people").upsert(order.map((id, n)=>({ agent_id:id, sort_order:(n + 1) * 10, updated_at:new Date().toISOString() })), { onConflict:"agent_id" });
+    if(error){ rtaNote(`<div class="msg err">The new order was not saved: ${esc(error.message)}</div>`); loadRta(); }
+  };
+  grid.onpointerup = end;
+  grid.onpointercancel = e=>{ if(rtaDrag && e.pointerId === rtaDrag.pointerId){ rtaDrag = null; document.body.classList.remove("rta-drag-active"); unmark(); } };
+}
+
+const rtaNote = html => { if(el("#rtaMsg")) el("#rtaMsg").innerHTML = html; };
+
+// The editor under the grid for the clicked day: usual shift, RD, VL, HDVL, A, RDOT, HDRDOT or other hours,
+// and a note (kept whatever the day is set to; a note on its own leaves the usual shift).
+function renderRtaEdit(){
+  const box = el("#rtaEdit");
+  if(!box) return;
+  const s = rtaState, e = rtaEditing;
+  const row = e && s.rows.find(r=>r.agent.id === e.agentId);
+  if(!row || !s.dates.includes(e.date)){ box.hidden = true; box.innerHTML = ""; return; }
+  if(!can("rta")) return renderRtaRequestForm(box, row, e);
+  const cur = s.changes[`${e.agentId}|${e.date}`], req = s.requests[`${e.agentId}|${e.date}`];
+  const usual = RtaSchedule.cellFor({ shell:row.shell, change:null, date:e.date }).text;
+  box.hidden = false;
+  box.innerHTML = `
+    <div class="rta-edit-head"><b>${esc(row.agent.name)}</b> · ${esc(ptoFmt(e.date, { weekday:"long", month:"short", day:"numeric" }))}
+      <span class="muted">Usual: ${esc(usual)}${cur && cur.kind ? ` · now ${esc(RtaSchedule.cellFor({ shell:row.shell, change:cur, date:e.date }).text)}` : ""}</span>
+      <button class="ghost small" id="rtaEditClose" type="button">Close</button></div>
+    ${req ? `<div class="rta-req-box">
+      <span><b>${esc(row.agent.name)}</b> asked for <b>${esc(RtaSchedule.requestText(req).slice(0, -1))}</b>${req.note ? ` · “${esc(req.note)}”` : ""}
+        <small class="muted">${esc(fmtET(req.requested_at))}</small></span>
+      <span class="rta-req-acts"><button class="small" data-decide="${req.id}" data-ok="1" type="button">Approve</button>
+        <button class="small ghost" data-decide="${req.id}" type="button">Deny</button></span></div>` : ""}
+    <div class="rta-edit-btns">
+      <button class="small ${cur && cur.kind ? "ghost" : ""}" data-kind="USUAL" type="button">Usual shift</button>
+      ${RTA_DAY_KINDS.map(k=>`<button class="small rta-k-${k.toLowerCase()} ${cur && cur.kind === k ? "rta-picked" : ""}" data-kind="${k}" type="button" title="${esc(RTA_KIND_TITLES[k])}">${k}</button>`).join("")}
+    </div>
+    <div class="rta-edit-hours">
+      <label>Hours <input type="time" id="rtaStart" value="${esc(cur && cur.start_local || "")}"> to <input type="time" id="rtaEnd" value="${esc(cur && cur.end_local || "")}"></label>
+      <button class="small" data-kind="HOURS" type="button">Save these hours</button>
+      <span class="muted">Hours are ET. With RDOT or HDRDOT they are optional and show next to it.</span>
+    </div>
+    <div class="rta-edit-note">
+      <label for="rtaNote">Note</label>
+      <textarea id="rtaNote" rows="2" maxlength="300" placeholder="For example: training 2-3pm, covering for Nina">${esc(cur && cur.note || "")}</textarea>
+      <button class="small" id="rtaNoteSave" type="button">Save note</button>
+    </div>
+    <div id="rtaEditMsg"></div>`;
+  el("#rtaNoteSave").onclick = ()=> saveRtaNote(el("#rtaNoteSave"));
+  el("#rtaEditClose").onclick = ()=>{ rtaEditing = null; renderRta(); };
+  box.querySelectorAll("button[data-kind]").forEach(b=>{ b.onclick = ()=> saveRtaDay(b.dataset.kind, b); });
+  wireRtaDecide(box, el("#rtaEditMsg"));
+}
+
+// The request form an RTA sees on their own day: what to ask for, an optional note, and their waiting request.
+function renderRtaRequestForm(box, row, e){
+  const s = rtaState, key = `${e.agentId}|${e.date}`, cur = s.changes[key], req = s.requests[key];
+  const now = RtaSchedule.cellFor({ shell:row.shell, change:cur, date:e.date }).text;
+  box.hidden = false;
+  box.innerHTML = `
+    <div class="rta-edit-head"><b>Request a change</b> · ${esc(ptoFmt(e.date, { weekday:"long", month:"short", day:"numeric" }))}
+      <span class="muted">Now: ${esc(now)}</span>
+      <button class="ghost small" id="rtaEditClose" type="button">Close</button></div>
+    ${req ? `<div class="rta-req-box"><span>You asked for <b>${esc(RtaSchedule.requestText(req).slice(0, -1))}</b>${req.note ? ` · “${esc(req.note)}”` : ""}.
+        Waiting for approval.</span>
+      <span class="rta-req-acts"><button class="small ghost" id="rtaReqCancel" type="button">Cancel request</button></span></div>` : ""}
+    <div class="rta-edit-note">
+      <label for="rtaReqNote">Note (optional)</label>
+      <textarea id="rtaReqNote" rows="2" maxlength="300" placeholder="For example: family trip, doctor's appointment"></textarea>
+    </div>
+    <p class="muted rta-req-hint">${req ? "Pick another option to replace your request:" : "Pick what you're asking for. It waits for approval before the schedule changes."}</p>
+    <div class="rta-edit-btns">
+      ${RTA_DAY_KINDS.map(k=>`<button class="small rta-k-${k.toLowerCase()}" data-ask="${k}" type="button" title="${esc(RTA_KIND_TITLES[k])}">${k}</button>`).join("")}
+    </div>
+    <div class="rta-edit-hours">
+      <label>Hours <input type="time" id="rtaStart"> to <input type="time" id="rtaEnd"></label>
+      <button class="small" data-ask="HOURS" type="button">Request these hours</button>
+      <span class="muted">Hours are ET. With RDOT or HDRDOT they are optional.</span>
+    </div>
+    <div id="rtaEditMsg"></div>`;
+  el("#rtaEditClose").onclick = ()=>{ rtaEditing = null; renderRta(); };
+  const msg = el("#rtaEditMsg");
+  box.querySelectorAll("button[data-ask]").forEach(b=>{ b.onclick = async ()=>{
+    const kind = b.dataset.ask, start = el("#rtaStart").value, end = el("#rtaEnd").value;
+    if(kind === "HOURS" && !(start && end)){ msg.innerHTML = `<div class="msg err">Pick a start and an end time.</div>`; return; }
+    const withHours = kind === "HOURS" || ((kind === "RDOT" || kind === "HDRDOT") && start && end);
+    b.disabled = true;
+    const { error } = await sb.rpc("request_rta_day", { p_date:e.date, p_kind:kind, p_start: withHours ? start : null, p_end: withHours ? end : null,
+      p_note: el("#rtaReqNote").value.trim() || null });
+    b.disabled = false;
+    if(error){ msg.innerHTML = `<div class="msg err">${esc(error.message)}</div>`; return; }
+    rtaNote(`<div class="msg good">Request sent for ${esc(ptoFmt(e.date, { weekday:"short", month:"short", day:"numeric" }))}. It shows on the schedule with a “?” until it's approved.</div>`);
+    rtaEditing = null; loadRta();
+  }; });
+  if(el("#rtaReqCancel")) el("#rtaReqCancel").onclick = async ()=>{
+    const { error } = await sb.rpc("cancel_rta_request", { p_id:req.id });
+    if(error){ msg.innerHTML = `<div class="msg err">${esc(error.message)}</div>`; return; }
+    rtaEditing = null; loadRta();
+  };
+}
+
+// Approve / Deny buttons (data-decide="<request id>", data-ok on Approve) for "rta" admins.
+function wireRtaDecide(root, msgEl){
+  root.querySelectorAll("button[data-decide]").forEach(b=>{ b.onclick = async ()=>{
+    const approve = !!b.dataset.ok;
+    const note = approve ? null : prompt("Deny this request? You can add a reason (optional):", "");
+    if(!approve && note === null) return;
+    b.disabled = true;
+    const { error } = await sb.rpc("decide_rta_request", { p_id:Number(b.dataset.decide), p_approve:approve, p_note:note || null });
+    b.disabled = false;
+    if(error){ if(msgEl) msgEl.innerHTML = `<div class="msg err">${esc(error.message)}</div>`; return; }
+    rtaEditing = null; loadRta();
+  }; });
+}
+
+// Under the grid: every waiting request ("rta" admins, with Approve / Deny), or your own recent requests.
+async function loadRtaRequests(){
+  const box = el("#rtaRequests");
+  if(!box || !rtaState || !rtaState.requestsOn) return;
+  const approver = can("rta"), mine = rtaState.rows.find(rtaIsMine);
+  if(!approver && !mine){ box.hidden = true; return; }
+  let q = sb.from("rta_requests").select("id,agent_id,date,kind,start_local,end_local,note,status,requested_at,decided_by,decided_at,decision_note");
+  q = approver ? q.eq("status", "pending").order("date") : q.eq("agent_id", mine.agent.id).order("requested_at", { ascending:false }).limit(15);
+  const { data, error } = await q;
+  if(!el("#rtaRequests")) return;
+  const names = Object.fromEntries(rtaState.members.map(m=>[m.id, m.name]));
+  const day = d => ptoFmt(d, { weekday:"short", month:"short", day:"numeric" });
+  const ask = r => esc(RtaSchedule.requestText(r).slice(0, -1));
+  const STATUS = { pending:["warn", "Waiting"], approved:["ok", "Approved"], denied:["err", "Denied"], cancelled:["muted", "Cancelled"] };
+  box.hidden = false;
+  box.innerHTML = error ? `<div class="msg err">${esc(error.message)}</div>`
+    : approver ? `<h2>Requests waiting${data.length ? ` <span class="rta-req-count">${data.length}</span>` : ""}</h2>
+      ${!data.length ? `<p class="muted">No requests waiting.</p>` : `<ul class="rta-req-list">${data.map(r=>`<li>
+        <span><b>${esc(names[r.agent_id] || "Someone")}</b> · ${esc(day(r.date))} · asked for <b>${ask(r)}</b>${r.note ? ` · “${esc(r.note)}”` : ""}
+          <small class="muted">${esc(fmtET(r.requested_at))}</small></span>
+        <span class="rta-req-acts"><button class="small" data-decide="${r.id}" data-ok="1" type="button">Approve</button>
+          <button class="small ghost" data-decide="${r.id}" type="button">Deny</button></span></li>`).join("")}</ul>`}<div id="rtaReqMsg"></div>`
+    : `<h2>Your requests</h2>${!data.length ? `<p class="muted">You haven't requested any changes yet. Click one of your days above.</p>`
+      : `<ul class="rta-req-list">${data.map(r=>`<li>
+        <span>${esc(day(r.date))} · <b>${ask(r)}</b>${r.note ? ` · “${esc(r.note)}”` : ""}${r.decision_note ? ` <small class="muted">Reason: ${esc(r.decision_note)}</small>` : ""}</span>
+        <span class="pend-badge ${STATUS[r.status][0]}">${STATUS[r.status][1]}</span></li>`).join("")}</ul>`}`;
+  if(approver) wireRtaDecide(box, el("#rtaReqMsg"));
+}
+
+async function saveRtaDay(kind, btn){
+  const e = rtaEditing, msg = el("#rtaEditMsg");
+  if(!e) return;
+  const start = el("#rtaStart").value, end = el("#rtaEnd").value, key = `${e.agentId}|${e.date}`;
+  if(kind === "HOURS" && !(start && end)){ msg.innerHTML = `<div class="msg err">Pick a start and an end time.</div>`; return; }
+  btn.disabled = true;
+  let error;
+  const note = ((rtaState.changes[key] || {}).note || "").trim() || null;   // a note stays whatever the day is set to
+  if(kind === "USUAL" && !note){
+    ({ error } = await sb.from("rta_day_changes").delete().eq("agent_id", e.agentId).eq("date", e.date));
+    if(!error) delete rtaState.changes[key];
+  } else {
+    const k = kind === "USUAL" ? null : kind;
+    const withHours = k === "HOURS" || ((k === "RDOT" || k === "HDRDOT") && start && end);
+    const row = { agent_id:e.agentId, date:e.date, kind:k, start_local: withHours ? start : null, end_local: withHours ? end : null, note,
+      updated_by:(currentUser.email || "").toLowerCase(), updated_at:new Date().toISOString() };
+    ({ error } = await sb.from("rta_day_changes").upsert(row, { onConflict:"agent_id,date" }));
+    if(!error) rtaState.changes[key] = row;
+  }
+  btn.disabled = false;
+  if(error){ msg.innerHTML = `<div class="msg err">${esc(error.message)}</div>`; return; }
+  renderRta();
+}
+
+// Saves the note for the open day, keeping what the day is set to. Clearing the note on a usual day
+// removes the row.
+async function saveRtaNote(btn){
+  const e = rtaEditing, msg = el("#rtaEditMsg");
+  if(!e) return;
+  const key = `${e.agentId}|${e.date}`, cur = rtaState.changes[key], note = el("#rtaNote").value.trim() || null;
+  if(!cur && !note) return;
+  btn.disabled = true;
+  let error;
+  if(!note && !(cur && cur.kind)){
+    ({ error } = await sb.from("rta_day_changes").delete().eq("agent_id", e.agentId).eq("date", e.date));
+    if(!error) delete rtaState.changes[key];
+  } else {
+    const row = { agent_id:e.agentId, date:e.date, kind: cur ? cur.kind : null, start_local: cur ? cur.start_local : null, end_local: cur ? cur.end_local : null,
+      note, updated_by:(currentUser.email || "").toLowerCase(), updated_at:new Date().toISOString() };
+    ({ error } = await sb.from("rta_day_changes").upsert(row, { onConflict:"agent_id,date" }));
+    if(!error) rtaState.changes[key] = row;
+  }
+  btn.disabled = false;
+  if(error){ msg.innerHTML = `<div class="msg err">${esc(/kind_check|kind_or_note|not-null/.test(error.message) ? "Run the updated supabase/rta.sql in Supabase first." : error.message)}</div>`; return; }
+  renderRta();
+}
+
+// Adding people to the RTA group, and the links to its tabs (rta holders only).
+function wireRtaTeam(){
+  const input = el("#rtaFind"), box = el("#rtaFound"), msgEl = el("#rtaTeamMsg");
+  const openTab = tab => { currentLob = RTA_LOB; try{ localStorage.setItem(LOB_KEY, RTA_LOB); }catch{} adminTab = tab; renderAdmin(); };
+  el("#rtaToShells").onclick = ()=> openTab("shifts");
+  el("#rtaToResults").onclick = ()=> openTab("results");
+  let timer = null;
+  const clean = ()=> input.value.trim().replace(/[,()*]/g, " ").trim();
+  const search = async ()=>{
+    const q = clean();
+    if(q.length < 2){ box.innerHTML = ""; return; }
+    const { data: found, error } = await sb.from("agents").select("id,name,email,lob,excluded")
+      .or(`name.ilike.*${q}*,email.ilike.*${q}*`).order("name").limit(30);
+    if(clean() !== q) return;
+    if(error){ box.innerHTML = `<div class="msg err">${esc(error.message)}</div>`; return; }
+    const data = found.filter(x=>!(x.lob === RTA_LOB && !x.excluded)).slice(0, 15);
+    box.innerHTML = !data.length ? `<p class="muted">Nobody found. People appear here after a sync from Assembled.</p>`
+      : `<table><tbody>${data.map(x=>`<tr><td><b>${esc(x.name)}</b><div class="muted">${esc(x.email)}</div></td>
+          <td class="muted">${x.lob === RTA_LOB ? "taken out of the RTA group" : `now in ${esc(x.lob || "no LOB")}${x.excluded ? " (not bidding)" : ""}`}</td>
+          <td style="text-align:right"><button class="small" data-rta-add="${x.id}" type="button">${x.lob === RTA_LOB ? "Add back" : "Add"}</button></td></tr>`).join("")}</tbody></table>`;
+    box.querySelectorAll("[data-rta-add]").forEach(b=>{ b.onclick = async ()=>{
+      const person = data.find(x=>x.id === Number(b.dataset.rtaAdd));
+      // Rows left in their old LOB would be locked to RTA admins once they move, so they must be cleared first.
+      if(person.lob !== RTA_LOB){
+        const counts = await Promise.all(["assignments", "manual_assignments", "bids2"].map(t=>
+          sb.from(t).select("agent_id", { count:"exact", head:true }).eq("agent_id", person.id)));
+        const failed = counts.find(c=>c.error);
+        if(failed){ msgEl.innerHTML = `<div class="msg err">Could not check ${esc(person.name)}'s shifts and rankings: ${esc(failed.error.message)}</div>`; return; }
+        const [asg, man, bids] = counts.map(c=>c.count || 0);
+        if(asg || man || bids){
+          const what = [asg && "an assigned shift", man && "a manual assignment", bids && "saved rankings"].filter(Boolean).join(", ");
+          msgEl.innerHTML = `<div class="msg err">${esc(person.name)} has ${esc(what)} in ${esc(person.lob || "their LOB")}. Clear that there first if they should be in the RTA group.</div>`;
+          return;
+        }
+      }
+      const change = person.lob === RTA_LOB ? { excluded:false, lob_locked:true }
+        : { lob:RTA_LOB, excluded:false, lob_locked:true, rank:null, accommodation:false, accommodation_tier:null };
+      b.disabled = true;
+      const { data: done, error: e } = await sb.from("agents").update(change).eq("id", person.id).select("id");
+      if(e || !done?.length){ b.disabled = false; msgEl.innerHTML = `<div class="msg err">${esc(e ? e.message : `${person.name} could not be added.`)}</div>`; return; }
+      msgEl.innerHTML = `<div class="msg good">${esc(person.name)} is in the RTA group.</div>`;
+      input.value = ""; box.innerHTML = "";
+      loadRta();
+    }; });
+  };
+  input.oninput = ()=>{ clearTimeout(timer); timer = setTimeout(search, 250); };
+}
+
+// ---------------------------------------------------------------- PTO CAPACITY
+// Per LOB, per day of one Monday-to-Sunday week (ET): slots allowed (threshold % of the agents
+// scheduled that day, rounded up), agents with PTO in Assembled that day, and slots left. The panel on the
+// right lists who is on PTO, filtered by LOB, date and name; clicking a day card filters to that day.
+let ptoWeek = null, ptoData = null;
+const ptoFilter = { lob:"", date:"", q:"" };
+const PTO_LOB_TONE = { "Sales":"cobalt", "Support":"teal", "Service Recovery":"coral" };
+const ymdUTC = d => d.toISOString().slice(0, 10);
+const ptoAddDays = (date, n) => { const d = new Date(`${date}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return ymdUTC(d); };
+const ptoToday = () => { const p = etParts(Date.now()); return `${p.year}-${p.month}-${p.day}`; };
+const ptoMonday = date => ptoAddDays(date, -((new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7));
+const ptoFmt = (date, opts) => new Date(`${date}T12:00:00Z`).toLocaleDateString("en-US", { timeZone:"UTC", ...opts });
+const ptoPlural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const ptoTone = lob => `var(--c-${PTO_LOB_TONE[lob] || "slate"})`;
+const ptoTag = lob => `<span class="pto-tag" style="--lobc:${ptoTone(lob)}">${esc(lob)}</span>`;
+
+// ---- Week bar shared by PTO Capacity and Shrinkage: previous/next week, a collapsible calendar
+// to jump to any week, a Refresh button, and an automatic refresh every 10 minutes while the page
+// is open and visible (a background tab catches up within a minute of coming back).
+const WF_AUTO_REFRESH_MS = 10 * 60 * 1000;
+let wfTimer = null, wfLast = 0;
+const ICON_CAL = `<svg class="wk-ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>`;
+const ICON_REFRESH = `<svg class="wk-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>`;
+const wkMonthAdd = (first, n) => { const d = new Date(`${first}T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + n); return ymdUTC(d); };
+
+function weekBarHtml(p){
+  return `
+    <div class="pto-bar">
+      <button class="ghost small" id="${p}Prev" type="button">&lsaquo; Previous week</button>
+      <div class="wk-pick">
+        <button class="wk-calbtn" id="${p}Cal" type="button" aria-expanded="false" aria-controls="${p}CalPop" title="Pick a week from the calendar">
+          ${ICON_CAL}<span class="pto-week" id="${p}WeekLabel"></span><i class="wk-caret" aria-hidden="true"></i></button>
+        <div class="wk-cal" id="${p}CalPop" role="dialog" aria-label="Pick a week" hidden></div>
+      </div>
+      <button class="ghost small" id="${p}Next" type="button">Next week &rsaquo;</button>
+      <button class="ghost small" id="${p}This" type="button">This week</button>
+      <span id="${p}Msg"></span>
+      <span class="wk-refresh">
+        <span class="wk-updated" id="${p}Updated" title="Refreshes automatically every 10 minutes"></span>
+        <button class="ghost small" id="${p}Refresh" type="button" title="Reload from Assembled now (it also refreshes every 10 minutes)">${ICON_REFRESH}Refresh</button>
+      </span>
+    </div>`;
+}
+
+// Records a successful load: the "Updated" time in the bar, and the clock for the auto refresh.
+function wfStamp(p){
+  wfLast = Date.now();
+  const u = el(`#${p}Updated`);
+  if(u) u.textContent = `Updated ${new Date().toLocaleTimeString([], { hour:"numeric", minute:"2-digit" })} · auto every 10 min`;
+}
+
+// p: id prefix; getWeek/go: the page's week; reload: reloads the week; alive: is the page still shown.
+function wireWeekBar({ p, getWeek, go, reload, alive }){
+  const btn = el(`#${p}Cal`), pop = el(`#${p}CalPop`);
+  let month = null;                          // "YYYY-MM-01" shown in the calendar
+  const close = ()=>{ pop.hidden = true; btn.setAttribute("aria-expanded", "false"); };
+  const draw = ()=>{
+    const today = ptoToday(), thisWeek = ptoMonday(today), sel = getWeek(), ym = month.slice(0, 7), next = wkMonthAdd(month, 1);
+    let rows = "";
+    for(let w = ptoMonday(month); w < next; w = ptoAddDays(w, 7)){
+      const days = [0, 1, 2, 3, 4, 5, 6].map(i => ptoAddDays(w, i));
+      rows += `<button type="button" class="wk-row ${w === sel ? "sel" : ""} ${w === thisWeek ? "now" : ""}" data-week="${w}"
+                 aria-label="Week of ${esc(ptoFmt(w, { month:"long", day:"numeric", year:"numeric" }))}">${days.map(d =>
+        `<span class="${d.slice(0, 7) !== ym ? "out" : ""} ${d === today ? "today" : ""}">${Number(d.slice(8))}</span>`).join("")}</button>`;
+    }
+    pop.innerHTML = `
+      <div class="wk-cal-head">
+        <button class="ghost small" type="button" data-m="-1" aria-label="Previous month">&lsaquo;</button>
+        <b>${esc(ptoFmt(month, { month:"long", year:"numeric" }))}</b>
+        <button class="ghost small" type="button" data-m="1" aria-label="Next month">&rsaquo;</button>
+      </div>
+      <div class="wk-dows">${["Mo","Tu","We","Th","Fr","Sa","Su"].map(d => `<span>${d}</span>`).join("")}</div>
+      ${rows}
+      <div class="wk-cal-foot"><span>Pick any day to open its week</span><button class="ghost small" type="button" data-now>This week</button></div>`;
+    pop.querySelectorAll("[data-m]").forEach(b => b.onclick = ()=>{ month = wkMonthAdd(month, Number(b.dataset.m)); draw(); });
+    pop.querySelectorAll(".wk-row").forEach(b => b.onclick = ()=>{ close(); if(b.dataset.week !== getWeek()) go(b.dataset.week); });
+    pop.querySelector("[data-now]").onclick = ()=>{ close(); if(thisWeek !== getWeek()) go(thisWeek); };
+  };
+  btn.onclick = ()=>{
+    if(!pop.hidden) return close();
+    month = getWeek().slice(0, 8) + "01"; draw();
+    pop.hidden = false; btn.setAttribute("aria-expanded", "true");
+    (pop.querySelector(".wk-row.sel") || pop.querySelector(".wk-row")).focus();
+  };
+  pop.addEventListener("click", e => e.stopPropagation());   // month arrows redraw the calendar; keep it open
+  pop.addEventListener("keydown", e => { if(e.key === "Escape"){ close(); btn.focus(); } });
+
+  const refresh = async ()=>{
+    const b = el(`#${p}Refresh`);
+    if(!b || b.disabled) return;
+    wfLast = Date.now();                     // a failed load waits 10 minutes too, rather than retrying every minute
+    b.disabled = true; b.classList.add("busy");
+    try{ await reload(); }
+    finally{ const b2 = el(`#${p}Refresh`); if(b2){ b2.disabled = false; b2.classList.remove("busy"); } }
+  };
+  el(`#${p}Refresh`).onclick = refresh;
+  clearInterval(wfTimer);
+  wfTimer = setInterval(()=>{
+    if(!alive()){ clearInterval(wfTimer); wfTimer = null; return; }
+    if(document.hidden || Date.now() - wfLast < WF_AUTO_REFRESH_MS) return;
+    if(document.activeElement && document.activeElement.closest(".pto-threshold")) return;   // don't wipe a threshold being typed
+    refresh();
+  }, 60 * 1000);
+}
+// One listener for every page: a click outside an open calendar closes it.
+document.addEventListener("click", e => {
+  document.querySelectorAll(".wk-cal:not([hidden])").forEach(pop => {
+    if(!pop.parentElement.contains(e.target)){ pop.hidden = true; pop.parentElement.querySelector(".wk-calbtn")?.setAttribute("aria-expanded", "false"); }
+  });
+});
+
+async function adminPto(){
+  if(!ptoWeek) ptoWeek = ptoMonday(ptoToday());
+  el("#panel").innerHTML = `
+    ${weekBarHtml("pto")}
+    <div class="pto-main" id="ptoLobs"><div class="card"><p class="muted">Loading PTO from Assembled…</p></div></div>
+    <aside class="card pto-side">
+      <h2>Agents on PTO <span class="pto-count" id="ptoCount"></span></h2>
+      <div class="pto-filters">
+        <select id="ptoFLob" aria-label="LOB"></select>
+        <select id="ptoFDate" aria-label="Date"></select>
+        <input type="search" id="ptoFQ" placeholder="Search by name" aria-label="Search by name">
+        <button class="ghost small" id="ptoFClear" type="button">Clear filters</button>
+      </div>
+      <div id="ptoList" class="pto-list"></div>
+    </aside>
+    ${pendCardHtml()}`;
+  const go = week => { ptoWeek = week; ptoFilter.date = ""; loadPto(); loadPending(); };
+  el("#ptoPrev").onclick = ()=> go(ptoAddDays(ptoWeek, -7));
+  el("#ptoNext").onclick = ()=> go(ptoAddDays(ptoWeek, 7));
+  el("#ptoThis").onclick = ()=> go(ptoMonday(ptoToday()));
+  wireWeekBar({ p:"pto", getWeek: ()=> ptoWeek, go, reload: ()=> Promise.all([loadPto(), loadPending(true)]), alive: ()=> !!el("#ptoLobs") });
+  wirePendCard();
+  el("#ptoFLob").onchange = e=>{ ptoFilter.lob = e.target.value; ptoRefreshFilters(); };
+  el("#ptoFDate").onchange = e=>{ ptoFilter.date = e.target.value; ptoRefreshFilters(); };
+  el("#ptoFQ").value = ptoFilter.q;
+  el("#ptoFQ").oninput = e=>{ ptoFilter.q = e.target.value; renderPtoList(); };
+  el("#ptoFClear").onclick = ()=>{ Object.assign(ptoFilter, { lob:"", date:"", q:"" }); el("#ptoFQ").value = ""; ptoRefreshFilters(); };
+  loadPto();
+  if(pendData) renderPending();          // show the last load right away, then refresh it
+  loadPending(true);
+}
+
+async function loadPto(){
+  const sunday = ptoAddDays(ptoWeek, 6);
+  el("#ptoWeekLabel").innerHTML = `Week of <b>${esc(ptoFmt(ptoWeek, { month:"short", day:"numeric" }))} – ${esc(ptoFmt(sunday, { month:"short", day:"numeric", year:"numeric" }))}</b>`;
+  el("#ptoThis").disabled = ptoWeek === ptoMonday(ptoToday());
+  el("#ptoList").innerHTML = `<p class="muted">Loading…</p>`;
+  el("#ptoCount").textContent = "";
+  const week = ptoWeek;
+  let data;
+  try{ data = await authedFetch("/api/workforce", { method:"POST", body: JSON.stringify({ action:"week", weekStart: week }) }); }
+  catch(err){ el("#ptoLobs").innerHTML = `<div class="msg err">${esc(err.message)}</div>`; el("#ptoList").innerHTML = ""; return; }
+  if(week !== ptoWeek || !el("#ptoLobs")) return;     // the week changed (or the page was left) while loading
+  ptoData = data;
+  wfStamp("pto");
+  const today = ptoToday();
+  el("#ptoLobs").innerHTML = data.lobs.map(l => {
+    const booked = l.days.reduce((n, d) => n + d.onPto.length, 0), capacity = l.days.reduce((n, d) => n + d.allowed, 0);
+    const overDays = l.days.filter(d => d.onPto.length > d.allowed).length;
+    return `
+    <section class="card pto-lob" data-lob="${esc(l.lob)}" style="--lobc:${ptoTone(l.lob)}">
+      <div class="pto-head">
+        <h2>${esc(l.lob)}</h2>
+        <span class="pto-math">${ptoPlural(l.weekScheduled, "agent")} scheduled this week · <b>${l.percent}% of each day's scheduled agents</b>, rounded up
+          · ${booked} of ${capacity} slots used this week${overDays ? ` · <span class="pto-over-txt">over on ${ptoPlural(overDays, "day")}</span>` : ""}</span>
+        <form class="pto-threshold">
+          <label>Threshold <input type="number" min="0" max="100" step="0.5" value="${l.percent}" ${data.canEdit ? "" : `disabled title="Needs the Manage admins permission"`}> %</label>
+          <button class="small" type="submit" ${data.canEdit ? "" : "disabled"}>Save</button>
+        </form>
+      </div>
+      <div class="pto-days">${l.days.map(d => {
+        const on = d.onPto.length, left = d.allowed - on, exact = Number(d.exact.toFixed(2)), cov = d.coverage.length;
+        const state = left < 0 ? "over" : left === 0 ? "full" : "open";
+        const fill = d.allowed ? Math.min(100, on / d.allowed * 100) : (on ? 100 : 0);
+        return `
+        <div class="pto-day ${state} ${d.date === today ? "today" : ""} ${d.date < today ? "past" : ""}" data-date="${d.date}" role="button" tabindex="0"
+             title="${d.scheduled} scheduled × ${l.percent}% = ${exact}${exact === d.baseAllowed ? "" : `, rounded up to ${d.baseAllowed}`}${cov ? `, + ${cov} PTO coverage = ${d.allowed} allowed` : ""}. ${on ? `Click to show the ${ptoPlural(on, "agent")} on PTO.` : "No one on PTO."}">
+          <div class="pto-dow"><b>${esc(ptoFmt(d.date, { weekday:"short" }))}</b> ${esc(ptoFmt(d.date, { month:"short", day:"numeric" }))}${d.date === today ? `<em>Today</em>` : ""}</div>
+          <div class="pto-left"><b>${left < 0 ? -left : left}</b><span>${left < 0 ? "over" : left === 1 ? "slot left" : "slots left"}</span>${cov ? `<i class="pto-cov">+${cov} covered</i>` : ""}</div>
+          <div class="pto-meter"><i style="width:${fill}%"></i></div>
+          <div class="pto-nums">Allowed <b>${d.allowed}</b> · On PTO <b>${on}</b></div>
+          <div class="pto-nums">of <b>${d.scheduled}</b> scheduled</div>
+        </div>`;
+      }).join("")}</div>
+    </section>`;
+  }).join("");
+  // A day card filters the list to that LOB and day; clicking it again clears the filter.
+  el("#ptoLobs").querySelectorAll(".pto-day").forEach(t => {
+    const pick = ()=>{
+      const lob = t.closest(".pto-lob").dataset.lob, date = t.dataset.date;
+      const same = ptoFilter.lob === lob && ptoFilter.date === date;
+      Object.assign(ptoFilter, same ? { lob:"", date:"" } : { lob, date });
+      ptoRefreshFilters();
+    };
+    t.onclick = pick;
+    t.onkeydown = e=>{ if(e.key === "Enter" || e.key === " "){ e.preventDefault(); pick(); } };
+  });
+  el("#ptoLobs").querySelectorAll(".pto-threshold").forEach(f => f.onsubmit = async e => {
+    e.preventDefault();
+    const lob = f.closest(".pto-lob").dataset.lob, percent = Number(f.querySelector("input").value);
+    f.querySelector("button").disabled = true;
+    try{
+      await authedFetch("/api/workforce", { method:"POST", body: JSON.stringify({ action:"threshold", lob, percent }) });
+      el("#ptoMsg").innerHTML = `<span class="pill ok">${esc(lob)} threshold saved: ${percent}%</span>`;
+      loadPto();
+    }catch(err){
+      el("#ptoMsg").innerHTML = `<span class="pill err">${esc(err.message)}</span>`;
+      f.querySelector("button").disabled = false;
+    }
+  });
+  ptoRefreshFilters();
+}
+
+// Fills the LOB and date dropdowns from the loaded week, then redraws the list and the card highlight.
+function ptoRefreshFilters(){
+  if(!ptoData) return;
+  const dates = ptoData.lobs[0] ? ptoData.lobs[0].days.map(d => d.date) : [];
+  if(ptoFilter.date && !dates.includes(ptoFilter.date)) ptoFilter.date = "";
+  el("#ptoFLob").innerHTML = `<option value="">All LOBs</option>` + ptoData.lobs.map(l =>
+    `<option value="${esc(l.lob)}" ${l.lob === ptoFilter.lob ? "selected" : ""}>${esc(l.lob)}</option>`).join("");
+  el("#ptoFDate").innerHTML = `<option value="">Whole week</option>` + dates.map(d =>
+    `<option value="${d}" ${d === ptoFilter.date ? "selected" : ""}>${esc(ptoFmt(d, { weekday:"short", month:"short", day:"numeric" }))}</option>`).join("");
+  el("#ptoLobs").querySelectorAll(".pto-day").forEach(t =>
+    t.classList.toggle("sel", t.closest(".pto-lob").dataset.lob === ptoFilter.lob && t.dataset.date === ptoFilter.date));
+  renderPtoList();
+}
+
+function renderPtoList(){
+  if(!ptoData) return;
+  const q = ptoFilter.q.trim().toLowerCase(), hit = (...names) => !q || names.some(n => String(n || "").toLowerCase().includes(q));
+  const rows = [];        // { lob, date, name, coveredBy } for PTO; { lob, date, coverage:{ by, note } } for unmatched coverage
+  for(const l of ptoData.lobs){
+    if(ptoFilter.lob && l.lob !== ptoFilter.lob) continue;
+    for(const d of l.days){
+      if(ptoFilter.date && d.date !== ptoFilter.date) continue;
+      for(const name of d.onPto) if(hit(name, d.covered[name])) rows.push({ lob:l.lob, date:d.date, name, coveredBy:d.covered[name] });
+      for(const c of d.coverage) if(!c.covers && hit(c.by, c.note)) rows.push({ lob:l.lob, date:d.date, name:c.by, coverage:c });
+    }
+  }
+  const pto = rows.filter(r => !r.coverage);
+  const people = new Set(pto.map(r => r.lob + "|" + r.name)).size, covered = pto.filter(r => r.coveredBy).length;
+  el("#ptoCount").textContent = pto.length ? `${ptoPlural(people, "agent")} · ${ptoPlural(pto.length, "day")}${covered ? ` · ${covered} covered` : ""}` : "";
+  if(!rows.length){ el("#ptoList").innerHTML = `<p class="muted pto-empty">No one is on PTO for these filters.</p>`; return; }
+  const byDate = {};
+  for(const r of rows) (byDate[r.date] ||= []).push(r);
+  el("#ptoList").innerHTML = Object.keys(byDate).sort().map(date => {
+    const list = byDate[date].sort((a, b) => !!a.coverage - !!b.coverage || a.lob.localeCompare(b.lob) || a.name.localeCompare(b.name));
+    return `<div class="pto-group">
+      <h3>${esc(ptoFmt(date, { weekday:"long", month:"short", day:"numeric" }))}<span>${list.filter(r => !r.coverage).length}</span></h3>
+      <ul>${list.map(r => r.coverage ? `
+        <li class="pto-covrow" title="This PTO Coverage adds a slot, but its note does not name anyone on PTO that day.">
+          <span class="pto-name"><span class="pto-covlbl">PTO Coverage</span> by ${esc(r.name)}<small>${esc(r.coverage.note || "No note")}</small></span>${ptoTag(r.lob)}</li>` : `
+        <li><span class="pto-name">${esc(r.name)}${r.coveredBy ? `<small class="pto-covby">Covered by ${esc(r.coveredBy)}</small>` : ""}</span>${ptoTag(r.lob)}</li>`).join("")}</ul>
+    </div>`;
+  }).join("");
+}
+
+// ---------------------------------------------------------------- PENDING PTO (under PTO Capacity)
+// The PTO requests still pending in Assembled that touch the week PTO Capacity shows, oldest filed first
+// (first filed, first served), each with the agent's PTO credits (Remaining VL hours in Zoho), whether it
+// fits the LOB's PTO limit, and a suggestion: approve when the credits cover it and it fits, a warning when
+// they don't. Requests are still approved in Assembled, then Zoho (Assembled's API can't approve or deny).
+// The rows come from lib/pendingPto.js, which checks the next 45 days plus the week shown, so a week inside
+// those 45 days is filtered here without asking the server again.
+let pendData = null, pendSeq = 0;
+const pendFilter = { lob:"", q:"", show:"" };
+const pendHrs = h => `${Number(Number(h).toFixed(2))} h`;
+const pendEt = (t, opts) => new Date(t * 1000).toLocaleString("en-US", { timeZone:"America/New_York", ...opts });
+const pendWeekDates = week => [0, 1, 2, 3, 4, 5, 6].map(i => ptoAddDays(week, i));
+const pendHasWeek = week => !!pendData && pendWeekDates(week).every(d => pendData.dates.includes(d));
+const PEND_LOADING = `<p class="muted">Loading pending PTO requests from Assembled and PTO credits from Zoho… this takes about 15 seconds.</p>`;
+
+function pendCardHtml(){
+  return `
+    <section class="card pend-card" id="pendCard">
+      <div class="pend-head">
+        <h2>Pending requests touching this week <span class="pto-count" id="pendCount"></span></h2>
+        <div class="pend-bar">
+          <select id="pendLob" aria-label="LOB"><option value="">All LOBs</option></select>
+          <select id="pendShow" aria-label="Suggestion">
+            <option value="">All suggestions</option><option value="approve">Approve</option><option value="warn">Warnings</option><option value="check">Check by hand</option>
+          </select>
+          <input type="search" id="pendQ" placeholder="Search by name or email" aria-label="Search by name or email">
+        </div>
+      </div>
+      <div id="pendZoho"></div>
+      <div id="pendTable">${PEND_LOADING}</div>
+      <p class="muted pend-note"><b>PTO credits</b> are the agent's Remaining VL hours in Zoho (Attendance app &gt; Leave Credits). A request needs the agent's paid hours on each day it covers (their shift that day minus the 1 hour lunch), or less for a part day, and an agent's earlier pending requests use their hours first.
+        <b>Capacity check</b> uses the numbers above: approved PTO takes each day's slots first, then pending requests take what is left in the order they were filed.
+        <b>Suggestion</b>: Approve when the credits cover the request and it fits; a warning when the credits are short or a day is over the limit. Approve or deny in Assembled, then Zoho.</p>
+    </section>`;
+}
+
+function wirePendCard(){
+  el("#pendLob").onchange = e=>{ pendFilter.lob = e.target.value; renderPending(); };
+  el("#pendShow").value = pendFilter.show;
+  el("#pendShow").onchange = e=>{ pendFilter.show = e.target.value; renderPending(); };
+  el("#pendQ").value = pendFilter.q;
+  el("#pendQ").oninput = e=>{ pendFilter.q = e.target.value; renderPending(); };
+}
+
+// Loads the pending requests for the week shown, unless the last load already covers it (force: reload anyway).
+async function loadPending(force = false){
+  const week = ptoWeek;
+  if(!force && pendHasWeek(week)){ renderPending(); return; }
+  if(!pendHasWeek(week)) el("#pendTable").innerHTML = PEND_LOADING;
+  const seq = ++pendSeq;
+  let data;
+  try{ data = await authedFetch("/api/workforce", { method:"POST", body: JSON.stringify({ report:"pending", weekStart: week }) }); }
+  catch(err){
+    if(seq === pendSeq && el("#pendTable")) el("#pendTable").innerHTML = `<div class="msg err">Could not load pending PTO: ${esc(err.message)}</div>`;
+    return;
+  }
+  if(seq !== pendSeq || !el("#pendTable")) return;   // a newer load started, or the page was left, while loading
+  data.dates = data.dates || [];
+  pendData = data;
+  if(week === ptoWeek || pendHasWeek(ptoWeek)) renderPending();
+}
+
+function renderPending(){
+  if(!pendData || !el("#pendTable")) return;
+  const d = pendData, week = pendWeekDates(ptoWeek);
+  if(!pendHasWeek(ptoWeek)){ el("#pendTable").innerHTML = PEND_LOADING; return; }
+  const inWeek = d.rows.filter(r => r.days.some(x => week.includes(x.date)));
+  const lobs = [...new Set(inWeek.map(r => r.lob))].sort((a, b) => (a === "") - (b === "") || a.localeCompare(b));
+  if(pendFilter.lob && !lobs.includes(pendFilter.lob === "-" ? "" : pendFilter.lob)) pendFilter.lob = "";
+  el("#pendLob").innerHTML = `<option value="">All LOBs</option>` + lobs.map(l =>
+    `<option value="${esc(l || "-")}" ${(l || "-") === pendFilter.lob ? "selected" : ""}>${esc(l || "Other teams")}</option>`).join("");
+  el("#pendZoho").innerHTML = d.zoho.state === "ok" ? "" : `<div class="msg warn">PTO credits can't be shown yet: ${esc(d.zoho.message)}</div>`;
+  const q = pendFilter.q.trim().toLowerCase();
+  const rows = inWeek.filter(r => (!pendFilter.lob || (r.lob || "-") === pendFilter.lob)
+    && (!pendFilter.show || r.suggestion.action === pendFilter.show)
+    && (!q || r.name.toLowerCase().includes(q) || String(r.email || "").toLowerCase().includes(q)));
+  // By day (the request's first day in this week), then first filed first, to work through PTO day by day.
+  const firstDay = r => r.days.map(x => x.date).filter(x => week.includes(x)).sort()[0];
+  const filed = v => typeof v === "number" ? v * 1000 : (Date.parse(v) || 0);
+  rows.sort((a, b) => firstDay(a).localeCompare(firstDay(b)) || filed(a.filedAt) - filed(b.filedAt));
+  const n = a => inWeek.filter(r => r.suggestion.action === a).length;
+  el("#pendCount").textContent = inWeek.length
+    ? `${ptoPlural(inWeek.length, "request")} · ${n("approve")} approve · ${n("warn")} ${n("warn") === 1 ? "warning" : "warnings"}${n("check") ? ` · ${n("check")} to check` : ""}${rows.length !== inWeek.length ? ` · showing ${rows.length}` : ""}`
+    : "";
+  if(!rows.length){
+    el("#pendTable").innerHTML = `<p class="muted pto-empty">${inWeek.length ? "No requests for these filters." : "No PTO requests are pending for this week."}</p>`;
+    return;
+  }
+  el("#pendTable").innerHTML = `<div class="pend-scroll"><table class="pend-table"><thead><tr>
+      <th>Agent</th><th>LOB</th><th>Type</th><th>Requested</th><th>Dates</th><th>PTO credits</th><th>Capacity check</th><th>Suggestion</th></tr></thead><tbody>
+    ${rows.map(r => `<tr class="pend-${r.suggestion.action}">
+      <td><b>${esc(r.name)}</b>${r.email ? `<small>${esc(r.email)}</small>` : ""}</td>
+      <td>${r.lob ? esc(r.lob) : `<span class="muted">Other team</span>`}</td>
+      <td>PTO${r.reason ? `<small>“${esc(r.reason)}”</small>` : ""}</td>
+      <td class="pend-mono">${esc(pendEt(r.filedAt, { month:"short", day:"numeric", hour:"numeric", minute:"2-digit" }))}</td>
+      <td class="pend-mono">${pendDates(r)}</td>
+      <td>${pendCredits(r, d.zoho.state)}</td>
+      <td>${pendCapacity(r)}</td>
+      <td>${pendSuggestion(r.suggestion)}</td>
+    </tr>`).join("")}</tbody></table></div>`;
+}
+
+// "Dec 14", "Dec 14 – Dec 15", or a part day with its ET times.
+function pendDates(r){
+  const day = x => ptoFmt(x, { month:"short", day:"numeric" });
+  const first = r.days[0].date, last = r.days[r.days.length - 1].date;
+  if(first === last && r.end - r.start < 86400){
+    const t = x => pendEt(x, { hour:"numeric", minute:"2-digit" });
+    return `${esc(day(first))}<small>${esc(t(r.start))} – ${esc(t(r.end))} ET</small>`;
+  }
+  return first === last ? esc(day(first)) : `${esc(day(first))} – ${esc(day(last))}`;
+}
+
+function pendCredits(r, zohoState){
+  const assumed = r.hoursAssumed ? `<small>No shift found: 8 h a day assumed</small>` : "";
+  const need = `<small>Needs ${esc(pendHrs(r.hoursNeeded))}</small>`;
+  if(r.vl.state === "off") return `<span class="muted">${zohoState === "ok" ? "—" : "Not available"}</span>${need}${assumed}`;
+  if(r.vl.state === "nomatch") return `<span class="muted">No Zoho match</span>${need}${assumed}`;
+  const short = r.vl.state === "short", left = Math.max(0, r.vl.left);
+  const earlier = r.vl.earlier ? `<small>${esc(pendHrs(r.vl.earlier))} used by their earlier pending requests</small>` : "";
+  return `<b class="${short ? "pend-short" : ""}">${esc(pendHrs(left))} left</b>`
+    + `<small>Needs ${esc(pendHrs(r.hoursNeeded))}${short ? ` · <b class="pend-short">${esc(pendHrs(r.hoursNeeded - left))} short</b>` : ""}</small>${earlier}${assumed}`;
+}
+
+const PEND_DAY_TEXT = { rest:"rest day", already:"PTO already approved", noschedule:"no schedule yet", nolimit:"no limit" };
+function pendCapacity(r){
+  const detail = r.days.length > 1 ? `<small>${r.days.map(x => `${esc(ptoFmt(x.date, { month:"short", day:"numeric" }))}: ${x.position
+    ? `${x.position} of ${x.allowed}${x.status === "over" ? ` <b class="pend-short">over</b>` : ""}` : esc(PEND_DAY_TEXT[x.status] || x.status)}`).join("<br>")}</small>` : "";
+  if(r.headcount === "none") return `<span class="pend-badge muted">No limit</span>`;
+  if(r.headcount === "unchecked") return `<span class="pend-badge warn">Not checked</span>${detail}`;
+  if(r.headcount === "over") return `<span class="pend-badge err">Over</span>${detail}`;
+  const one = r.days.length === 1 && r.days[0].position ? `<small>${r.days[0].position} of ${r.days[0].allowed}</small>` : "";
+  return `<span class="pend-badge ok">Fits</span>${one || detail}`;
+}
+
+function pendSuggestion(s){
+  const why = s.reasons.length ? `<small>${s.reasons.map(esc).join("<br>")}</small>` : "";
+  if(s.action === "approve") return `<span class="pend-sugg ok">Approve</span>`;
+  if(s.action === "warn") return `<span class="pend-sugg warn">&#9888; Warning</span>${why}`;
+  return `<span class="pend-sugg check">Check by hand</span>${why}`;
+}
+
+// ---------------------------------------------------------------- SHRINKAGE
+// Unplanned absence (Absent, NCNS, Tardy, MIA, Undertime, Coverage Absence, Sick Time, LOA) per LOB
+// per day of one Monday-to-Sunday week (ET), as a share of scheduled hours. The numbers come from
+// lib/shrinkage.js; the panel on the right lists who was out, and clicking a cell filters it.
+let shrinkWeek = null, shrinkData = null, shrinkDay = "";
+const shrinkFilter = { lob:"", date:"", q:"" };
+const SHRINK_TONE = { "Support":"teal", "Sales":"cobalt", "Service Recovery":"coral", "Specialty Teams":"violet", "Overall":"slate" };
+const shrinkPct = d => d.scheduledHours ? d.outHours / d.scheduledHours * 100 : 0;
+const shrinkLevel = p => p >= 10 ? "high" : p > 5 ? "watch" : "ok";
+const shrinkFmtPct = p => `${p === 0 ? 0 : p < 10 ? p.toFixed(1) : p.toFixed(1).replace(/\.0$/, "")}%`;
+const shrinkHrs = h => `${Number(h.toFixed(2))}h`;
+const shrinkTag = lob => `<span class="pto-tag" style="--lobc:var(--c-${SHRINK_TONE[lob] || "slate"})">${esc(lob)}</span>`;
+
+async function adminShrinkage(){
+  if(!shrinkWeek) shrinkWeek = ptoMonday(ptoToday());
+  el("#panel").innerHTML = `
+    ${weekBarHtml("sh")}
+    <div class="pto-main">
+      <section class="card shr-card shr-day-card">
+        <div class="shr-day-head">
+          <h2>Absent, NCNS, Coverage, OT Absence &amp; Undertime</h2>
+          <select id="shDay" aria-label="Day"></select>
+        </div>
+        <div id="shDay2"><p class="muted">Loading from Assembled…</p></div>
+      </section>
+      <section class="card shr-card">
+        <div id="shTable"><p class="muted">Loading from Assembled…</p></div>
+        <div class="shr-legend">
+          <span><i class="ok"></i>5% and below: on track</span><span><i class="watch"></i>Above 5%, under 10%: monitor</span><span><i class="high"></i>10% and above: high</span>
+          <span class="shr-key">Cell: shrinkage % · hours out / scheduled hours · agents out</span>
+        </div>
+        <p class="muted shr-note">Unplanned time is <b>Absent, NCNS, Tardy, MIA, Undertime, Coverage Absence, Sick Time and LOA</b>. Scheduled hours are each agent's shift (all its segments, breaks and lunch included); an agent out for a whole shift still counts that shift. A shift counts on the day it starts, even past midnight. LOBs come from team membership in Assembled; Specialty Teams is every team other than Support, Sales and Service Recovery. <b>Overall</b> adds up the hours of every row before dividing, so bigger LOBs weigh more.</p>
+      </section>
+    </div>
+    <aside class="card pto-side">
+      <h2>Who was out <span class="pto-count" id="shCount"></span></h2>
+      <div class="pto-filters">
+        <select id="shFLob" aria-label="LOB"></select>
+        <select id="shFDate" aria-label="Date"></select>
+        <input type="search" id="shFQ" placeholder="Search by name or type" aria-label="Search by name or type">
+        <button class="ghost small" id="shFClear" type="button">Clear filters</button>
+      </div>
+      <div id="shList" class="pto-list"></div>
+    </aside>`;
+  const go = week => { shrinkWeek = week; shrinkFilter.date = ""; shrinkDay = ""; loadShrinkage(); };
+  el("#shDay").onchange = e=>{ shrinkDay = e.target.value; renderShrinkDay(); };
+  el("#shPrev").onclick = ()=> go(ptoAddDays(shrinkWeek, -7));
+  el("#shNext").onclick = ()=> go(ptoAddDays(shrinkWeek, 7));
+  el("#shThis").onclick = ()=> go(ptoMonday(ptoToday()));
+  wireWeekBar({ p:"sh", getWeek: ()=> shrinkWeek, go, reload: loadShrinkage, alive: ()=> !!el("#shTable") });
+  el("#shFLob").onchange = e=>{ shrinkFilter.lob = e.target.value; shrinkRefreshFilters(); };
+  el("#shFDate").onchange = e=>{ shrinkFilter.date = e.target.value; shrinkRefreshFilters(); };
+  el("#shFQ").value = shrinkFilter.q;
+  el("#shFQ").oninput = e=>{ shrinkFilter.q = e.target.value; renderShrinkList(); };
+  el("#shFClear").onclick = ()=>{ Object.assign(shrinkFilter, { lob:"", date:"", q:"" }); el("#shFQ").value = ""; shrinkRefreshFilters(); };
+  loadShrinkage();
+}
+
+async function loadShrinkage(){
+  el("#shWeekLabel").innerHTML = `Week of <b>${esc(ptoFmt(shrinkWeek, { month:"short", day:"numeric" }))} – ${esc(ptoFmt(ptoAddDays(shrinkWeek, 6), { month:"short", day:"numeric", year:"numeric" }))}</b>`;
+  el("#shThis").disabled = shrinkWeek === ptoMonday(ptoToday());
+  el("#shList").innerHTML = `<p class="muted">Loading…</p>`;
+  el("#shCount").textContent = "";
+  const week = shrinkWeek;
+  let data;
+  try{ data = await authedFetch("/api/workforce", { method:"POST", body: JSON.stringify({ report:"shrinkage", weekStart: week }) }); }
+  catch(err){ el("#shTable").innerHTML = `<div class="msg err">${esc(err.message)}</div>`; el("#shList").innerHTML = ""; el("#shDay2").innerHTML = ""; return; }
+  if(week !== shrinkWeek || !el("#shTable")) return;      // the week changed (or the page was left) while loading
+  shrinkData = data;
+  wfStamp("sh");
+  const today = ptoToday(), dates = data.rows[0].days.map(d => d.date);
+  if(!dates.includes(shrinkDay)) shrinkDay = dates.includes(today) ? today : dates[0];
+  renderShrinkDay();
+  el("#shTable").innerHTML = `
+    <div class="shr-grid" role="table">
+      <div class="shr-h shr-corner" role="columnheader">LOB</div>
+      ${dates.map(d => `<div class="shr-h ${d === today ? "today" : ""}" role="columnheader"><b>${esc(ptoFmt(d, { weekday:"short" }))}</b>${esc(ptoFmt(d, { month:"numeric", day:"numeric" }))}${d === today ? "<em>Today</em>" : ""}</div>`).join("")}
+      ${data.rows.map(r => `
+        <div class="shr-lob ${r.lob === "Overall" ? "overall" : ""}" style="--lobc:var(--c-${SHRINK_TONE[r.lob] || "slate"})" role="rowheader">${r.lob === "Overall" ? "Overall <small>all LOBs</small>" : esc(r.lob)}</div>
+        ${r.days.map(d => {
+          const p = shrinkPct(d), n = r.lob === "Overall" ? new Set(d.out.map(o => o.lob + "|" + o.name)).size : d.out.length;
+          return `<div class="shr-cell ${d.scheduledHours ? shrinkLevel(p) : "none"} ${r.lob === "Overall" ? "overall" : ""} ${d.date === today ? "today" : ""} ${d.date > today ? "future" : ""}"
+                   data-lob="${esc(r.lob)}" data-date="${d.date}" role="button" tabindex="0" title="${n ? `Show the ${ptoPlural(n, "agent")} out` : "No one out"}">
+            ${d.scheduledHours ? `<b>${shrinkFmtPct(p)}</b><span>${shrinkHrs(d.outHours)} / ${shrinkHrs(d.scheduledHours)}</span><small>${n ? ptoPlural(n, "agent") + " ›" : "&nbsp;"}</small>` : `<b>–</b><span>no shifts</span>`}
+          </div>`;
+        }).join("")}`).join("")}
+    </div>`;
+  el("#shTable").querySelectorAll(".shr-cell").forEach(c => {
+    const pick = ()=>{
+      const lob = c.dataset.lob === "Overall" ? "" : c.dataset.lob, date = c.dataset.date;
+      const same = shrinkFilter.lob === lob && shrinkFilter.date === date;
+      Object.assign(shrinkFilter, same ? { lob:"", date:"" } : { lob, date });
+      shrinkRefreshFilters();
+    };
+    c.onclick = pick;
+    c.onkeydown = e=>{ if(e.key === "Enter" || e.key === " "){ e.preventDefault(); pick(); } };
+  });
+  shrinkRefreshFilters();
+}
+
+// The day table: every LOB row (Sales, Support, Service Recovery, Specialty Teams), and only Absent, NCNS, Coverage Absence, Overtime Absence and Undertime
+// (lib/shrinkage.js "focus"). Today's numbers are the day so far: they change as Assembled is updated.
+const SHRINK_DAY_LOBS = ["Sales", "Support", "Service Recovery", "Specialty Teams"];
+function renderShrinkDay(){
+  if(!shrinkData || !el("#shDay2")) return;
+  const today = ptoToday(), dates = shrinkData.rows[0].days.map(d => d.date);
+  el("#shDay").innerHTML = dates.map(d => `<option value="${d}" ${d === shrinkDay ? "selected" : ""}>${esc(ptoFmt(d, { weekday:"short", month:"short", day:"numeric" }))}${d === today ? " (today)" : ""}</option>`).join("");
+  const types = shrinkData.focusTypes || [];
+  const rows = SHRINK_DAY_LOBS.map(lob => {
+    const r = shrinkData.rows.find(x => x.lob === lob), d = r && r.days.find(x => x.date === shrinkDay);
+    return d && d.focus ? { lob, d } : null;
+  }).filter(Boolean);
+  if(!rows.length){ el("#shDay2").innerHTML = `<p class="muted">No numbers for this day.</p>`; return; }
+  const sum = get => rows.reduce((n, x) => n + get(x.d), 0);
+  const total = { headcount: sum(d => d.headcount), scheduledHours: sum(d => d.scheduledHours),
+    focus: { outHours: sum(d => d.focus.outHours), agentsOut: sum(d => d.focus.agentsOut), types: types.map((t, k) => ({ type:t, agents: sum(d => d.focus.types[k].agents), hours: sum(d => d.focus.types[k].hours) })) } };
+  const line = (label, d, cls, tone) => {
+    const p = d.scheduledHours ? d.focus.outHours / d.scheduledHours * 100 : 0;
+    return `<tr class="${cls}">
+      <th scope="row">${tone ? `<span class="shr-day-lob" style="--lobc:var(--c-${tone})">${label}</span>` : label}</th>
+      <td class="num">${d.headcount}</td>
+      <td class="num"><b>${d.headcount - (d.focus.agentsOut || 0)}</b></td>
+      ${d.focus.types.map(t => `<td class="num">${t.agents ? `<b>${t.agents}</b><small>${shrinkHrs(t.hours)}</small>` : `<span class="muted">0</span>`}</td>`).join("")}
+      <td class="num"><b>${shrinkHrs(d.focus.outHours)}</b><small>of ${shrinkHrs(d.scheduledHours)}</small></td>
+      <td class="num">${d.scheduledHours ? `<span class="shr-pct ${shrinkLevel(p)}">${shrinkFmtPct(p)}</span>` : `<span class="muted">–</span>`}</td>
+    </tr>`;
+  };
+  el("#shDay2").innerHTML = `
+    <div class="shr-day-wrap"><table class="shr-day">
+      <thead><tr><th>LOB</th><th class="num">Scheduled HC</th><th class="num" title="Scheduled HC minus the agents with an Absent, NCNS, Coverage Absence, OT Absence or Undertime">Actual HC</th>${types.map(t => `<th class="num">${esc(t === "Overtime Absence" ? "OT Absence" : t)}</th>`).join("")}<th class="num">Hours out</th><th class="num">Shrinkage</th></tr></thead>
+      <tbody>${rows.map(x => line(esc(x.lob), x.d, "", SHRINK_TONE[x.lob])).join("")}${line("All LOBs", total, "total")}</tbody>
+    </table></div>
+    <p class="muted shr-note">${shrinkDay === today ? "<b>Today so far:</b> these change as Assembled is updated, so refresh to see the latest. " : ""}Event cells: agents · hours. Scheduled HC is everyone with a shift that day; Actual HC is Scheduled HC minus the agents with any of these five events (each counted once). Specialty Teams is every team other than Sales, Support and Service Recovery. Shrinkage is the hours of these five events ÷ scheduled hours (overlaps count once); OT Absence is Assembled's Overtime Absence and Extra Overtime Absence. This differs from the weekly grid below, which counts Tardy, MIA, Sick Time and LOA too, but not OT Absence.</p>`;
+}
+
+function shrinkRefreshFilters(){
+  if(!shrinkData) return;
+  const lobs = shrinkData.rows.filter(r => r.lob !== "Overall").map(r => r.lob), dates = shrinkData.rows[0].days.map(d => d.date);
+  if(shrinkFilter.date && !dates.includes(shrinkFilter.date)) shrinkFilter.date = "";
+  el("#shFLob").innerHTML = `<option value="">All LOBs</option>` + lobs.map(l => `<option ${l === shrinkFilter.lob ? "selected" : ""}>${esc(l)}</option>`).join("");
+  el("#shFDate").innerHTML = `<option value="">Whole week</option>` + dates.map(d =>
+    `<option value="${d}" ${d === shrinkFilter.date ? "selected" : ""}>${esc(ptoFmt(d, { weekday:"short", month:"short", day:"numeric" }))}</option>`).join("");
+  el("#shTable").querySelectorAll(".shr-cell").forEach(c => {
+    const lob = c.dataset.lob === "Overall" ? "" : c.dataset.lob;
+    c.classList.toggle("sel", !!shrinkFilter.date && lob === shrinkFilter.lob && c.dataset.date === shrinkFilter.date);
+  });
+  renderShrinkList();
+}
+
+function renderShrinkList(){
+  if(!shrinkData) return;
+  const q = shrinkFilter.q.trim().toLowerCase(), rows = [];
+  for(const r of shrinkData.rows){
+    if(r.lob === "Overall" || (shrinkFilter.lob && r.lob !== shrinkFilter.lob)) continue;
+    for(const d of r.days){
+      if(shrinkFilter.date && d.date !== shrinkFilter.date) continue;
+      for(const o of d.out) if(!q || o.name.toLowerCase().includes(q) || o.types.some(t => t.type.toLowerCase().includes(q))) rows.push({ ...o, lob:r.lob, date:d.date });
+    }
+  }
+  const total = rows.reduce((n, r) => n + r.hours, 0);
+  el("#shCount").textContent = rows.length ? `${ptoPlural(new Set(rows.map(r => r.lob + "|" + r.name)).size, "agent")} · ${shrinkHrs(total)}` : "";
+  if(!rows.length){ el("#shList").innerHTML = `<p class="muted pto-empty">No unplanned absence for these filters.</p>`; return; }
+  const byDate = {};
+  for(const r of rows) (byDate[r.date] ||= []).push(r);
+  el("#shList").innerHTML = Object.keys(byDate).sort().map(date => {
+    const list = byDate[date].sort((a, b) => b.hours - a.hours || a.name.localeCompare(b.name));
+    return `<div class="pto-group">
+      <h3>${esc(ptoFmt(date, { weekday:"long", month:"short", day:"numeric" }))}<span>${shrinkHrs(list.reduce((n, r) => n + r.hours, 0))}</span></h3>
+      <ul>${list.map(r => `<li><span class="pto-name">${esc(r.name)}<small>${r.types.map(t => `${esc(t.type)} ${shrinkHrs(t.hours)}`).join(" · ")}</small></span>${shrinkTag(r.lob)}</li>`).join("")}</ul>
+    </div>`;
+  }).join("");
+}
+
+// ---------------------------------------------------------------- OT CONTEST
+// BFCM Team OT contest: each coach's team ranked by OT hours per head within Sales, Support and
+// Specialty, from lib/otContest.js (which holds the rules). Click a team to see each agent's hours.
+let otcData = null;
+const OTC_TONE = { Sales:"cobalt", Support:"teal", Specialty:"violet" };
+const otcH = h => `${Number((h || 0).toFixed(2))}h`;
+const otcPct = p => p === null || p === undefined ? "–" : `${Number(p.toFixed(1))}%`;
+const otcDay = (d, opts) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US", { timeZone:"UTC", ...(opts || { month:"short", day:"numeric" }) });
+const otcDaysBetween = (a, b) => Math.round((new Date(`${b}T00:00:00Z`) - new Date(`${a}T00:00:00Z`)) / 86400000);
+
+async function adminOtContest(){
+  el("#panel").innerHTML = `
+    <div class="otc-bar">
+      <div class="otc-period" id="otcPeriod">BFCM Team OT Contest</div>
+      <span class="muted" id="otcUpdated"></span>
+      <button class="ghost small hidden" id="otcEdit" type="button" title="Change the contest dates, for example if the contest is extended">Edit dates</button>
+      <button class="ghost small" id="otcReload" type="button">Refresh</button>
+      <form class="otc-dates hidden" id="otcDates">
+        <label>Start <input type="date" id="otcStart" required></label>
+        <label>End <input type="date" id="otcEnd" required></label>
+        <button type="submit" class="small" id="otcSave">Save dates</button>
+        <button type="button" class="ghost small" id="otcCancel">Cancel</button>
+        <p class="muted">Everyone sees the new dates. The headcount stays locked to the roster taken at the start.</p>
+        <div id="otcDatesMsg"></div>
+      </form>
+    </div>
+    <div id="otcBody" class="otc-body"><p class="muted">Loading from Assembled…</p></div>
+    <section class="card otc-access hidden" id="otcAccess"></section>
+    <section class="card otc-rules">
+      <h2>How it's counted</h2>
+      <ul>
+        <li><b>OT hours</b> are <b>Overtime, Extra Overtime and PTO Coverage</b> logged in Assembled. Other OT types (Unplanned, Mock, Unauthorized, Overtime Absence) don't count. A shift's OT counts on the day the shift starts.</li>
+        <li><b>OT per head</b> is the team's OT hours ÷ its headcount. <b>Headcount</b> is locked at the contest start: every active agent in the coach's group in Assembled on <span id="otcRosterAt">Nov 23</span>, including those with no OT. An agent in two coach groups counts once, for their "Coach …" group.</li>
+        <li><b>US specialists</b> (Assembled site US: US Sales and Team Harbor) aren't in the contest: not in the headcount, the OT or the attendance.<span id="otcExcluded"></span></li>
+        <li><b>Attendance</b> uses the Shrinkage formula over the contest days so far: 100% − unplanned hours (Absent, NCNS, Tardy, MIA, Undertime, Coverage Absence, Sick Time, LOA) ÷ scheduled hours. A team needs <b>93% or more</b> to win.</li>
+        <li><b>Ties</b> on OT per head go to <b>participation</b> (share of the team with any OT), then attendance.</li>
+        <li>Today's numbers are what's scheduled so far and can still change. Hours still need <b>Ops and RTA validation</b> (client-mandated, actually productive) before winners are announced.</li>
+      </ul>
+    </section>`;
+  el("#otcReload").onclick = loadOtContest;
+  // Contest dates (Manage admins): saved for everyone, so an extended contest keeps counting.
+  const form = el("#otcDates");
+  el("#otcEdit").onclick = ()=>{
+    if(!otcData) return;
+    el("#otcStart").value = otcData.contest.start; el("#otcEnd").value = otcData.contest.end;
+    el("#otcDatesMsg").innerHTML = ""; form.classList.remove("hidden"); el("#otcEnd").focus();
+  };
+  el("#otcCancel").onclick = ()=> form.classList.add("hidden");
+  form.onsubmit = async e=>{
+    e.preventDefault();
+    el("#otcSave").disabled = true;
+    try{
+      await authedFetch("/api/workforce", { method:"POST", body: JSON.stringify({ report:"otcontest", action:"dates", start: el("#otcStart").value, end: el("#otcEnd").value }) });
+      form.classList.add("hidden");
+      loadOtContest();
+    }catch(err){ el("#otcDatesMsg").innerHTML = `<div class="msg err">${esc(err.message)}</div>`; }
+    finally{ el("#otcSave").disabled = false; }
+  };
+  loadOtContest();
+}
+
+async function loadOtContest(){
+  if(!el("#otcBody")) return;
+  el("#otcReload").disabled = true;
+  let d;
+  try{ d = otcData = await authedFetch("/api/workforce", { method:"POST", body: JSON.stringify({ report:"otcontest" }) }); }
+  catch(err){ if(el("#otcBody")) el("#otcBody").innerHTML = `<div class="msg err">${esc(err.message)}</div>`; return; }
+  finally{ if(el("#otcReload")) el("#otcReload").disabled = false; }
+  if(!el("#otcBody")) return;            // the page was left while loading
+  const c = d.contest, total = otcDaysBetween(c.start, c.end) + 1;
+  el("#otcPeriod").innerHTML = `${esc(c.name)} · <b>${esc(otcDay(c.start))} – ${esc(otcDay(c.end, { month:"short", day:"numeric", year:"numeric" }))}</b>`
+    + (d.through ? `<span class="otc-day">Day ${d.dates.length} of ${total} · counted through ${esc(otcDay(d.through, { weekday:"short", month:"short", day:"numeric" }))}</span>`
+                 : `<span class="otc-day">Starts ${esc(otcDay(c.start, { weekday:"short", month:"short", day:"numeric" }))}</span>`)
+    + (c.by ? `<span class="otc-day">Dates changed by ${esc(c.by)} on ${esc(otcDay(c.at.slice(0, 10), { month:"short", day:"numeric" }))}</span>` : "");
+  el("#otcEdit").classList.toggle("hidden", !d.canEdit);
+  renderCoachAccess(d);
+  el("#otcUpdated").textContent = `Updated ${new Date().toLocaleTimeString([], { hour:"numeric", minute:"2-digit" })}`;
+  el("#otcRosterAt").textContent = otcDay(d.rosterTakenAt.slice(0, 10), { month:"short", day:"numeric", year:"numeric" });
+  el("#otcExcluded").textContent = d.excluded && d.excluded.length ? ` Left out (${d.excluded.length}): ${d.excluded.join(", ")}.` : "";
+  el("#otcBody").innerHTML = d.categories.map(cat => {
+    const lead = cat.teams.find(t => t.leader);
+    return `<section class="card otc-cat" style="--tone:var(--c-${OTC_TONE[cat.category] || "slate"})">
+      <div class="otc-head">
+        <h2>${esc(cat.category)}</h2>
+        <span class="otc-prize">Php ${cat.prize.toLocaleString("en-US")}</span>
+        <span class="otc-lead">${lead ? `Leading: <b>${esc(lead.name)}</b> · ${otcH(lead.perHead)} per head` : "No leader yet"}</span>
+      </div>
+      <div class="otc-scroll"><table class="otc-table">
+        <thead><tr><th>#</th><th>Team</th><th class="num">Headcount</th><th class="num">Overtime</th><th class="num">Extra OT</th><th class="num">PTO Cov.</th>
+          <th class="num">Total OT</th><th class="num">OT / head</th><th class="num">Participation</th><th class="num">Attendance</th><th></th></tr></thead>
+        <tbody>${cat.teams.map(t => `
+          <tr class="otc-row ${t.leader ? "lead" : ""}" data-team="${esc(t.teamId)}">
+            <td><span class="rank">${t.rank}</span></td>
+            <td><button class="otc-team" type="button" aria-expanded="false" title="Show each agent's hours">${esc(t.name)}</button><small class="otc-lob">${esc(t.lob)}</small></td>
+            <td class="num">${t.headcount}</td>
+            <td class="num">${otcH(t.byType["Overtime"])}</td><td class="num">${otcH(t.byType["Extra Overtime"])}</td><td class="num">${otcH(t.byType["PTO Coverage"])}</td>
+            <td class="num"><b>${otcH(t.otHours)}</b></td>
+            <td class="num otc-per">${otcH(t.perHead)}</td>
+            <td class="num">${otcPct(t.participation)} <small>${t.participants}/${t.headcount}</small></td>
+            <td class="num ${t.qualifies ? "" : "otc-low"}">${otcPct(t.attendance)}</td>
+            <td>${t.leader ? `<span class="pill ok">Leading</span>` : !t.qualifies ? `<span class="pill err">Below ${d.qualify}%</span>` : ""}</td>
+          </tr>`).join("")}</tbody>
+      </table></div>
+    </section>`;
+  }).join("");
+  el("#otcBody").querySelectorAll(".otc-team").forEach(b => b.onclick = ()=>{
+    const tr = b.closest("tr"), open = tr.nextElementSibling;
+    if(open && open.classList.contains("who-row")){ open.remove(); b.setAttribute("aria-expanded", "false"); return; }
+    const team = d.categories.flatMap(x => x.teams).find(t => t.teamId === tr.dataset.team);
+    b.setAttribute("aria-expanded", "true");
+    tr.insertAdjacentHTML("afterend", `<tr class="who-row"><td colspan="${tr.children.length}">
+      <table class="otc-agents"><thead><tr><th>Agent</th><th class="num">Overtime</th><th class="num">Extra OT</th><th class="num">PTO Cov.</th><th class="num">Total OT</th><th class="num">OT days</th><th class="num">Attendance</th></tr></thead>
+      <tbody>${team.agents.map(a => `<tr class="${a.otHours ? "" : "otc-none"}"><td>${esc(a.name)}</td>
+        <td class="num">${otcH(a.byType["Overtime"])}</td><td class="num">${otcH(a.byType["Extra Overtime"])}</td><td class="num">${otcH(a.byType["PTO Coverage"])}</td>
+        <td class="num"><b>${otcH(a.otHours)}</b></td><td class="num">${a.otDays}</td>
+        <td class="num ${a.attendance !== null && a.attendance < d.qualify ? "otc-low" : ""}" title="${a.unplannedHours}h unplanned of ${a.scheduledHours}h scheduled">${otcPct(a.attendance)}</td></tr>`).join("")}</tbody></table>
+    </td></tr>`);
+  });
+}
+
+
+// Coach access on the OT Contest page: one coach email per team (Manage admins). Suggestions come from
+// the coach linked to the team's Assembled group on the Coaches tab and count only once saved.
+function renderCoachAccess(d, note){
+  const box = el("#otcAccess");
+  if(!box || !d.coachAccess) return;
+  const a = d.coachAccess, edit = d.canEdit;
+  box.classList.remove("hidden");
+  box.innerHTML = `<h2>Coach access</h2>
+    <p class="muted">Each team's coach can sign in to see their own team's OT: the total, the running total by day and each agent's hours. They never see other teams, the rankings or who is leading. A coach who isn't on the agent roster creates their login on the sign-in page with the email saved here.${edit ? "" : " Changing this needs the Manage admins permission."}</p>
+    <div class="otc-scroll"><table class="otc-access-table"><thead><tr><th>Team</th><th>Category</th><th>Coach email</th></tr></thead><tbody>
+    ${a.teams.map(t => `<tr><td><b>${esc(t.name)}</b></td><td>${esc(t.category)}</td><td>${edit
+      ? `<input type="email" data-team="${esc(t.teamId)}" value="${esc(t.email || t.suggested)}" placeholder="No coach yet" aria-label="Coach email for ${esc(t.name)}">${!t.email && t.suggested ? `<small class="otc-sug">Suggested from the Coaches tab. Not saved yet.</small>` : ""}`
+      : (t.email ? esc(t.email) : `<span class="muted">No coach yet</span>`)}</td></tr>`).join("")}
+    </tbody></table></div>
+    ${edit ? `<div class="actions otc-access-actions"><button type="button" class="small" id="otcAccessSave">Save coach access</button>
+      <span class="muted">${a.by ? `Last saved by ${esc(a.by)} on ${esc(otcDay(a.at.slice(0, 10)))}.` : "Not saved yet, so no coach can see their team."}</span></div>` : ""}
+    <div id="otcAccessMsg">${note || ""}</div>`;
+  if(!edit) return;
+  el("#otcAccessSave").onclick = async ()=>{
+    const teams = {};
+    box.querySelectorAll("input[data-team]").forEach(i => { teams[i.dataset.team] = i.value; });
+    el("#otcAccessSave").disabled = true;
+    try{
+      const r = await authedFetch("/api/workforce", { method:"POST", body: JSON.stringify({ report:"otcontest", action:"coaches", teams }) });
+      Object.assign(a, { by: r.coaches.by, at: r.coaches.at });
+      for(const t of a.teams) t.email = r.coaches.teams[t.teamId] || "";
+      const n = Object.keys(r.coaches.teams).length;
+      renderCoachAccess(d, `<div class="msg good">Saved. ${n} ${n === 1 ? "coach" : "coaches"} can now see their own team's OT.</div>`);
+    }catch(err){
+      el("#otcAccessMsg").innerHTML = `<div class="msg err">${esc(err.message)}</div>`;
+      el("#otcAccessSave").disabled = false;
+    }
+  };
+}
+
 async function adminAdmins(){
   const me = (currentUser.email || "").toLowerCase();
   const boxes = (prefix, perms, lockSelf) => PERMISSIONS.map(p=>`
     <label class="perm-box" title="${esc(p.hint)}"><input type="checkbox" class="${prefix}" value="${p.key}" ${perms.includes(p.key) ? "checked" : ""}
-      ${lockSelf && p.key === "admins" ? "disabled" : ""} /> ${esc(p.label)}${lockSelf && p.key === "admins" ? ` <span class="perm-lock" title="So you cannot lock yourself out. Another admin with Manage admins can change it for you.">(always on for you)</span>` : ""}</label>`).join("");
+      ${(lockSelf && p.key === "admins") || (p.key === "rta" && (!can("rta") || (lockSelf && perms.includes("rta")))) ? "disabled" : ""} /> ${esc(p.label)}${p.key === "rta" && !can("rta") ? ` <span class="perm-lock" title="Only admins with the RTA permission can give or take it.">(RTA admins only)</span>` : ""}${lockSelf && p.key === "admins" ? ` <span class="perm-lock" title="So you cannot lock yourself out. Another admin with Manage admins can change it for you.">(always on for you)</span>` : ""}</label>`).join("");
   el("#panel").innerHTML = `
     <div class="card layer span-8">
       <h2>Add an admin</h2>
@@ -601,7 +1975,7 @@ async function adminAgents(){
     </div>` : "") + `
     <div class="card layer span-5">
       <h2>Sync from Assembled</h2>
-      <p class="muted">Pulls every active person and files them under their top-level team (Sales, Support, Retention and so on). Existing ranks are kept. Run this at the start of each bid cycle.</p>
+      <p class="muted">Pulls every active person and files them under their top-level team (Sales, Support, Service Recovery and so on). Existing ranks are kept. Run this at the start of each bid cycle.</p>
       <div class="actions"><button id="syncBtn">Sync from Assembled</button></div>
       <div id="syncMsg"></div>
     </div>
@@ -657,7 +2031,10 @@ async function runSync(){
     let note = `Synced ${b.synced} people across ${(b.lobs||[]).length} LOBs: ${esc((b.lobs||[]).join(", "))}.`;
     if(b.removed) note += ` ${b.removed} removed people stay out of bidding.`;
     if(b.missingAgentId) note += ` ${b.missingAgentId} have no Assembled agent id and cannot be pushed.`;
-    msg.innerHTML = `<div class="msg good">${note}</div>`;
+    const gone = b.markedNotBidding || [];
+    msg.innerHTML = `<div class="msg good">${note}</div>`
+      + (gone.length ? `<div class="msg warn">Marked ${gone.length} ${gone.length===1?"person":"people"} as not bidding because Assembled deleted them: ${gone.map(esc).join(", ")}.</div>` : "")
+      + (b.deletedCheck ? `<div class="msg warn">${esc(b.deletedCheck)}</div>` : "");
     if(!currentLob) renderAdmin(); else loadAgents();
   }catch(err){ msg.innerHTML = `<div class="msg err">${esc(err.message)}</div>`; }
   btn.disabled = false;
@@ -783,7 +2160,7 @@ async function loadAgents(){
   if(lob) q = q.eq("lob", lob);
   const [{ data, error }, logins, shellsRes] = await Promise.all([
     q, authedFetch("/api/accounts").catch(()=>null),
-    lob ? sb.from("shift_shells").select("*").eq("lob", lob).order("id") : Promise.resolve({ data:[] }),
+    lob ? sb.from("shift_shells").select("*").eq("lob", lob).is("archived_at", null).order("id") : Promise.resolve({ data:[] }),
   ]);
   if(error){ box.innerHTML = `<div class="msg err">${esc(error.message)}</div>`; updateSelection(); return; }
   if(!data.length){
@@ -816,9 +2193,12 @@ async function loadAgents(){
     const n = (bidsOf[r.id] || []).length;
     if(!n) return `<span class="muted">Not yet</span>`;
     const need = picksNeeded(lobShells.length), full = need && n >= need;
-    return `<span class="pill ${full ? "ok" : "warn"}">${full ? "Submitted" : "Partly ranked"}</span>
+    // Picks of shells outside this LOB (for example from before an agent moved LOB) don't count in auto assign.
+    const other = lob ? bidsOf[r.id].filter(b=>!shellById[b.shift_id]).length : 0;
+    return `<span class="pill ${full && !other ? "ok" : "warn"}">${other ? "Old picks" : full ? "Submitted" : "Partly ranked"}</span>
       ${r.bid_submitted_at ? `<div class="muted bid-count" title="First submitted: ties on rank go to whoever submitted first">${esc(fmtET(r.bid_submitted_at))}</div>` : ""}
-      <div class="muted bid-count">${n} of ${need || n} picks <button class="linkish" data-view-bid="${r.id}" type="button">View</button></div>`;
+      <div class="muted bid-count">${n} of ${need || n} picks <button class="linkish" data-view-bid="${r.id}" type="button">View</button></div>
+      ${other ? `<div class="bid-count err-text" title="Auto assign ignores these. Clear the picks so they rank ${esc(lob)}'s shells.">${other === n ? "All" : other} from another LOB</div>` : ""}`;
   };
   const bidders = data.filter(r=>(bidsOf[r.id] || []).length).length;
   const loginOf = r => logins ? (logins.accounts[String(r.email).toLowerCase()] || "none") : "unknown";
@@ -862,6 +2242,7 @@ async function loadAgents(){
         ${canAssignManually && lob && !removed ? `<button class="small ${noShift(r) ? "" : "ghost"}" data-manual="${r.id}">${noShift(r) ? "Give open seat" : hasResults ? "Move shift" : manual[r.id] ? "Change shift" : "Assign shift"}</button>` : ""}
         ${loginOf(r) === "active" && String(r.email).toLowerCase() !== me
           ? `<button class="small ghost" data-reset="${esc(r.email)}" data-name="${esc(r.name)}">Reset login</button>` : ""}
+        ${(bidsOf[r.id] || []).length ? `<button class="small ghost" data-clear-bids="${r.id}" data-name="${esc(r.name)}" type="button">Clear picks</button>` : ""}
         <button class="small ${removed?"ghost":"danger"}" data-id="${r.id}">${removed?"Restore":"Remove"}</button>
       </td>
     </tr>`).join("")}</tbody></table>`;
@@ -906,7 +2287,7 @@ async function loadAgents(){
         const what = moving ? "Move" : "Give";
         tr.insertAdjacentHTML("afterend", `<tr class="manual-row" data-for="${id}"><td colspan="${tr.children.length}"><div class="manual-edit">
           ${moving ? `<p class="seat-now">Now on: <b>${from ? esc(describeShell(from, false)) : "a shell from another LOB"}</b> ${from ? setBadge(from.set_name) : ""}</p>` : ""}
-          ${pushed ? `<p class="msg warn">${esc(name)}'s schedule is already in Assembled, and moving them here does not change Assembled. Delete their new-schedule shifts in Assembled first, then move them and push them again.</p>
+          ${pushed ? `<p class="msg warn">${esc(name)}'s schedule is already in Assembled, and moving or unassigning them here does not change Assembled. Delete their new-schedule shifts in Assembled first, then move them and push them again (or unassign them).</p>
           <label class="check"><input type="checkbox" class="mPushedOk" /> I have deleted ${esc(name)}'s shifts in Assembled</label>` : ""}
           ${openShells.length ? `
           <label for="seatPick${id}">${moving ? `Move ${esc(name)} to a shell with an open seat` : `Give ${esc(name)} an open seat`}</label>
@@ -916,9 +2297,30 @@ async function loadAgents(){
           <div class="actions"><button class="small mSave" type="button">${moving ? "Move to this shell" : "Give this seat"}</button><button class="small ghost mCancel" type="button">Cancel</button></div>`
           : `<p class="msg warn">${moving ? "No other" : "Every"} ${esc(lob)} shell has an open seat. Add a seat or a shell on the Shift shells tab first.</p>
           <div class="actions"><button class="small ghost mCancel" type="button">Close</button></div>`}
+          ${moving ? `<div class="unassign-box">
+            <p class="muted">Or take the shift away: ${esc(name)} is left with no shift, their seat opens for someone else, and their manual assignment is cleared, so a later Auto assign treats them like everyone else.</p>
+            <div class="actions"><button class="small danger mUnassign" type="button">Unassign shift</button></div></div>` : ""}
           <div class="mMsg"></div></div></td></tr>`);
         const row = tr.nextElementSibling, msg = row.querySelector(".mMsg");
         row.querySelector(".mCancel").onclick = ()=> row.remove();
+        if(row.querySelector(".mUnassign")) row.querySelector(".mUnassign").onclick = async ()=>{
+          if(pushed && !row.querySelector(".mPushedOk").checked){ msg.innerHTML = `<div class="msg err">Delete their shifts in Assembled first, then tick the box.</div>`; return; }
+          if(!confirm(`Unassign ${name}'s shift${from ? ` (${describeShell(from, false)})` : ""}?
+
+They are left with no shift and their seat opens for someone else. Nobody else changes.`)) return;
+          const btn = row.querySelector(".mUnassign");
+          btn.disabled = true;
+          await sb.rpc("expire_closed_trades");   // an unanswered trade from a closed window no longer blocks it
+          const { error } = await sb.rpc("unassign_shift", { p_agent_id:id, p_pushed_ok:pushed });
+          if(error){
+            btn.disabled = false;
+            msg.innerHTML = `<div class="msg err">${esc(/unassign_shift/.test(error.message) ? "Run the updated manual-assignments.sql in Supabase first." : error.message)}</div>`; return;
+          }
+          const pub = await lobPublished(lob);
+          await loadAgents();
+          el("#bulkMsg").innerHTML = `<div class="msg good">Unassigned ${esc(name)}'s shift. Their seat${from ? ` on ${esc(describeShell(from, false))}` : ""} is open, and they show as <b>No shift yet</b>.
+            ${pub ? "Results are published, so they now see no assigned shift." : ""} Give them an open seat any time.</div>`;
+        };
         if(row.querySelector(".mSave")) row.querySelector(".mSave").onclick = async ()=>{
           const shift_id = Number(row.querySelector("select").value);
           if(!shift_id){ msg.innerHTML = `<div class="msg err">Pick a shell first.</div>`; return; }
@@ -994,7 +2396,21 @@ Their current shell gets an open seat. Nobody else changes.`)) return;
   box.querySelectorAll("button[data-id]").forEach(b=>{
     b.onclick = ()=> setExcluded([Number(b.dataset.id)], !removed);
   });
+  box.querySelectorAll("button[data-clear-bids]").forEach(b=>{
+    b.onclick = ()=> clearAgentBids(Number(b.dataset.clearBids), b.dataset.name, (bidsOf[Number(b.dataset.clearBids)] || []).length);
+  });
   updateSelection();
+}
+// Deletes one agent's saved picks and their submit time, so they show as not bid yet and rank again
+// (while their LOB's window is open). Their place for shared ranks starts over, like cancelling a window.
+async function clearAgentBids(id, name, n){
+  if(!confirm(`Clear ${name}'s ${n} saved pick${n===1?"":"s"}?\n\nThey will show as "Not yet" and need to rank their shifts again while the bidding window is open. If they don't, auto assign gives them a random open seat. Their submit time is cleared too, so for a shared rank they go by when they bid again.\n\nThis cannot be undone.`)) return;
+  const { data: gone, error } = await sb.from("bids2").delete().eq("agent_id", id).select("id");
+  if(error) return alert(`Could not clear the picks: ${error.message}`);
+  if(!gone?.length) return alert("No picks were cleared. You may not have the permission to change bids (Bid & trade windows or Shift shells).");
+  const { error: e2 } = await sb.from("agents").update({ bid_submitted_at: null }).eq("id", id);
+  if(e2) alert(`The picks are cleared, but the submit time could not be: ${e2.message}`);
+  loadAgents();
 }
 function selectedAgentIds(){
   return [...document.querySelectorAll("#agentList .pick-one:checked")].map(c=>Number(c.value));
@@ -1125,7 +2541,7 @@ async function previewShellCsv(){
     return;
   }
 
-  const [lobs, existingRes] = await Promise.all([ getLobs(true), sb.from("shift_shells").select("lob,days,start_local,end_local,timezone,set_name") ]);
+  const [lobs, existingRes] = await Promise.all([ getLobs(true), sb.from("shift_shells").select("lob,days,start_local,end_local,timezone,set_name").is("archived_at", null) ]);
   const lobByLower = Object.fromEntries(lobs.map(l=>[l.toLowerCase(), l]));
   const keyOf = s => [s.lob, s.days, s.start_local, s.end_local, s.timezone, s.set_name || ""].join("|");
   const seen = new Set((existingRes.data||[]).map(keyOf)), inFile = new Set();
@@ -1234,7 +2650,7 @@ let shellSort = "list", shellShow = "all";
 async function loadShellList(){
   const box = el("#shiftList");
   const [{ data, error }, { data: lobAgents }] = await Promise.all([
-    sb.from("shift_shells").select("*").eq("lob", currentLob).order("set_name", { ascending:true, nullsFirst:false }).order("id"),
+    sb.from("shift_shells").select("*").eq("lob", currentLob).is("archived_at", null).order("set_name", { ascending:true, nullsFirst:false }).order("id"),
     sb.from("agents").select("id,name,rank").eq("lob", currentLob).eq("excluded", false),
   ]);
   if(error){ box.innerHTML = `<div class="msg err">${esc(error.message)}</div>`; return; }
@@ -1564,7 +2980,24 @@ async function adminWindow(){
       <p>Close bidding now ends an open window early. Everyone's saved rankings are kept and you can run Auto assign straight away.</p>
       <p>Cancelling a window stops ${lob} bidding straight away. You choose whether to keep agents' saved rankings.</p>
     </aside>
-    <div class="card start-3"><h2>All LOB windows</h2><div id="wList" class="muted">Loading</div></div>`;
+    <div class="card start-3"><h2>All LOB windows</h2><div id="wList" class="muted">Loading</div></div>
+    ${isCoachLob(currentLob) ? "" : `
+    <div class="card nb-card start-3" id="nbCard">
+      <h2>Start a new ${lob} bid</h2>
+      <p class="muted nb-lede">For the next shift bid: clears the ${lob} bid you ran last time, while everyone keeps working their current shift (and swapping rest days on it) until the new schedule is pushed to Assembled.</p>
+      <div id="nbStatus"><p class="muted">Loading…</p></div>
+      <div class="actions"><button class="ghost" id="nbStart" type="button" disabled>Start a new ${lob} bid…</button></div>
+      <div class="confirm-panel" id="nbPanel" hidden>
+        <p><b>Start a new ${lob} bid?</b> This happens in one step:</p>
+        <ul class="nb-list" id="nbWhat"></ul>
+        <p class="muted">Not changed: the roster, ranks, removed and accommodation settings, coach groups, rest-day swaps, and everything already in Assembled and Zoho. It cannot be undone.</p>
+        <div class="actions">
+          <button class="danger solid" id="nbYes" type="button">Yes, start a new ${lob} bid</button>
+          <button class="ghost" id="nbNo" type="button">Not now</button>
+        </div>
+      </div>
+      <div id="nbMsg"></div>
+    </div>`}`;
   el("#wSave").onclick = async ()=>{
     const lob = currentLob, o = el("#wOpen").value, c = el("#wClose").value, msg = el("#wMsg");
     if(!o||!c){ msg.innerHTML=`<div class="msg err">Fill in both times.</div>`; return; }
@@ -1578,6 +3011,92 @@ async function adminWindow(){
   el("#wCloseNow").onclick = ()=> closeWindowNow(currentLob);
   el("#wCancelNo").onclick = ()=>{ el("#wCancelPanel").hidden = true; el("#wCancel").hidden = false; };
   el("#wCancelYes").onclick = cancelWindow;
+  if(el("#nbCard")){
+    el("#nbStart").onclick = ()=>{ el("#nbPanel").hidden = false; el("#nbStart").hidden = true; el("#nbYes").focus(); };
+    el("#nbNo").onclick = ()=>{ el("#nbPanel").hidden = true; el("#nbStart").hidden = false; };
+    el("#nbYes").onclick = startNewBid;
+    loadNewBid();
+  }
+  loadWindows();
+}
+
+// ---- Start a new bid (supabase/new-bid.sql: start_new_bid) ----
+// What a new bid would clear for the current LOB, and whether one is already running.
+async function loadNewBid(){
+  const lob = currentLob, box = el("#nbStatus");
+  if(!box) return;
+  const [shellRes, keptRes, startedRes, published, tradeWinRes, tradeRes] = await Promise.all([
+    sb.from("shift_shells").select("id").eq("lob", lob).is("archived_at", null),
+    sb.from("previous_assignments").select("agent_id, agents!inner(lob)").eq("agents.lob", lob),
+    sb.from("app_settings").select("value").eq("key", `new_bid_started:${lob}`).maybeSingle(),
+    lobPublished(lob),
+    sb.from("swap_windows").select("lob").eq("lob", lob).eq("kind", "trade"),
+    sb.from("shift_trades").select("id", { count:"exact", head:true }).eq("lob", lob).in("status", ["pending_partner", "pending_admin"]),
+  ]);
+  if(lob !== currentLob || !el("#nbStatus")) return;
+  const setupErr = shellRes.error || keptRes.error;
+  if(setupErr){
+    const missing = /archived_at|previous_assignments/.test(setupErr.message);
+    box.innerHTML = `<div class="msg ${missing ? "warn" : "err"}">${missing
+      ? "Run <b>supabase/new-bid.sql</b> in the Supabase SQL Editor first, then refresh."
+      : esc(setupErr.message)}</div>`;
+    return;
+  }
+  const shellIds = (shellRes.data || []).map(s=>s.id);
+  const [asgRes, bidRes, manualRes, windowRes] = await Promise.all([
+    shellIds.length ? selectAll(()=>sb.from("assignments").select("agent_id,pushed_at").in("shift_id", shellIds)) : { data: [] },
+    shellIds.length ? selectAll(()=>sb.from("bids2").select("agent_id").in("shift_id", shellIds)) : { data: [] },
+    shellIds.length ? sb.from("manual_assignments").select("agent_id", { count:"exact", head:true }).in("shift_id", shellIds) : { count: 0 },
+    sb.from("bid_windows").select("id").eq("lob", lob),
+  ]);
+  if(lob !== currentLob || !el("#nbStatus")) return;
+  const asg = asgRes.data || [], pushed = asg.filter(a=>a.pushed_at).length;
+  const p = {
+    shells: shellIds.length, pushed, unpushed: asg.length - pushed,
+    bidders: new Set((bidRes.data || []).map(b=>b.agent_id)).size, manual: manualRes.count || 0,
+    window: !!(windowRes.data || []).length, published: !!published,
+    tradeWindow: !!(tradeWinRes.data || []).length, trades: tradeRes.count || 0,
+  };
+  const kept = (keptRes.data || []).length, started = startedRes.data?.value;
+  box.innerHTML = (kept ? `<div class="msg good"><b>New bid running</b>${started ? ` since ${esc(fmtET(started))}` : ""}.
+      ${ptoPlural(kept, "agent")} still ${kept === 1 ? "works" : "work"} the shift from before it: rest-day swaps use it until their new shift is pushed on Apply to Assembled.</div>` : "")
+    + (shellIds.length ? `<p class="nb-now">Now in the ${esc(lob)} bid: <b>${ptoPlural(p.shells, "shell")}</b> · <b>${asg.length}</b> assigned (${pushed} in Assembled)
+        · <b>${ptoPlural(p.bidders, "agent")}</b> ranked · results ${p.published ? "<b>published</b>" : "not published"}</p>`
+      : `<p class="muted">No ${esc(lob)} shells yet${kept ? " in the new bid" : ""}. Add them on the Shift shells tab, then set the window above.</p>`);
+  el("#nbStart").disabled = !shellIds.length;
+  el("#nbStart").title = shellIds.length ? "" : `No ${lob} shells to set aside`;
+  const li = [
+    `Set aside the <b>${ptoPlural(p.shells, "current shell")}</b>. They leave the Shift shells tab, the agents' bid page and Auto assign, but stay on record for the current schedule and past swaps.`,
+    p.pushed ? `Keep the <b>${ptoPlural(p.pushed, "agent")}</b> whose shift is in Assembled on it as their current schedule, so rest-day swaps carry on until their new shift is pushed.` : "",
+    p.unpushed ? `Drop <b>${p.unpushed}</b> assigned shift${p.unpushed === 1 ? "" : "s"} that ${p.unpushed === 1 ? "was" : "were"} never pushed to Assembled.` : "",
+    p.bidders ? `Delete the saved rankings of <b>${ptoPlural(p.bidders, "agent")}</b>, and everyone's submit time, so ties on rank start fresh.` : "Clear everyone's submit time, so ties on rank start fresh.",
+    p.manual ? `Remove <b>${ptoPlural(p.manual, "manual assignment")}</b> made for the old shells.` : "",
+    p.window ? `Remove the ${esc(lob)} bid window.` : "",
+    p.published ? `Unpublish the ${esc(lob)} results, so agents only see the new results once you publish them.` : "",
+    p.tradeWindow || p.trades ? `Remove the ${esc(lob)} trade window${p.trades ? ` and cancel <b>${ptoPlural(p.trades, "trade")}</b> still waiting` : ""}.` : "",
+  ].filter(Boolean);
+  el("#nbWhat").innerHTML = li.map(x=>`<li>${x}</li>`).join("");
+}
+async function startNewBid(){
+  const lob = currentLob, btn = el("#nbYes"), msg = el("#nbMsg");
+  btn.disabled = true;
+  const { data, error } = await sb.rpc("start_new_bid", { p_lob: lob });
+  btn.disabled = false;
+  if(error){
+    msg.innerHTML = `<div class="msg err">${esc(/start_new_bid/.test(error.message) && /function|schema cache/i.test(error.message)
+      ? "Run supabase/new-bid.sql in the Supabase SQL Editor first." : error.message)}</div>`;
+    return;
+  }
+  el("#nbPanel").hidden = true; el("#nbStart").hidden = false;
+  el("#wOpen").value = ""; el("#wClose").value = ""; el("#wFull").checked = true;
+  const d = data || {};
+  msg.innerHTML = `<div class="msg good"><b>Started a new ${esc(lob)} bid.</b> Set aside ${ptoPlural(d.shells || 0, "shell")} and kept ${ptoPlural(d.kept || 0, "current schedule")}${d.rankings ? `; deleted ${d.rankings} saved ranking${d.rankings === 1 ? "" : "s"}` : ""}${d.trades ? `; cancelled ${ptoPlural(d.trades, "trade")}` : ""}.
+    <ol class="nb-next">
+      <li>Add the new shells on the <b>Shift shells</b> tab.</li>
+      <li>Upload the new ranks on the <b>Agents</b> tab, if they changed.</li>
+      <li>Set the bid window above. When it closes, run <b>Auto assign</b>, check and publish on <b>Results</b>, then push on <b>Apply to Assembled</b> with Transition week ticked.</li>
+    </ol></div>`;
+  loadNewBid();
   loadWindows();
 }
 // Agent ids in the current LOB and how many of them have a saved ranking.
@@ -1815,7 +3334,7 @@ async function runAssign(){
 
   const [agRes, shRes] = await Promise.all([
     sb.from("agents").select("*").eq("lob", lob).eq("excluded", false),
-    sb.from("shift_shells").select("*").eq("lob", lob),
+    sb.from("shift_shells").select("*").eq("lob", lob).is("archived_at", null),
   ]);
   if(agRes.error||shRes.error){ out.innerHTML=`<div class="msg err">${esc((agRes.error||shRes.error).message)}</div>`; return; }
   const agents = agRes.data, shells = shRes.data;
@@ -1874,8 +3393,25 @@ async function adminResults(){
       <div id="rList" class="muted">Loading</div>
     </div>`;
   el("#csvOut").onclick = exportResults;
+  if(currentLob === RTA_LOB && can("rta")){
+    el("#csvOut").insertAdjacentHTML("beforebegin", `<button class="ghost" id="rtaUse" type="button">Use these results on the RTA Schedule</button>`);
+    el("#rList").insertAdjacentHTML("beforebegin", `<div id="rtaUseMsg"></div>`);
+    el("#rtaUse").onclick = useResultsOnRtaSchedule;
+  }
   loadResults();
   loadPublished();
+}
+// Makes each RTA's assigned shell the one the RTA Schedule shows (rta_people.shift_id), keeping their
+// role and row order. Until this is clicked again, a new RTA bid does not change the schedule.
+const rtaPeopleCount = n => `${n} ${n === 1 ? "person" : "people"}`;
+async function useResultsOnRtaSchedule(){
+  const msg = el("#rtaUseMsg");
+  const rows = lastResults.filter(r=>r.agents && r.agents.lob === RTA_LOB).map(r=>({ agent_id:r.agents.id, shift_id:r.shift_id, updated_at:new Date().toISOString() }));
+  if(!rows.length){ msg.innerHTML = `<div class="msg err">There are no saved RTA results yet. Run Auto assign first.</div>`; return; }
+  if(!confirm(`Show these shells on the RTA Schedule for ${rtaPeopleCount(rows.length)}?\n\nDay changes you already set stay as they are.`)) return;
+  const { error } = await sb.from("rta_people").upsert(rows, { onConflict:"agent_id" });
+  msg.innerHTML = error ? `<div class="msg err">${esc(error.message)}</div>`
+    : `<div class="msg good">RTA Schedule updated for ${rtaPeopleCount(rows.length)}.</div>`;
 }
 // The LOB's row in published_results: null when not published, undefined when the database
 // has no published_results yet (agents then see results straight away, as before).
@@ -1967,9 +3503,39 @@ let coachForceFresh = false;
 const coachGroupCache = {};   // LOB -> its coach group teams in Assembled
 const hrs = mins => String(Math.round(mins / 6) / 10);
 const coachApi = (action, extra) => authedFetch("/api/coaching", { method:"POST", body: JSON.stringify({ action, lob: currentLob, ...extra }) });
+// The LOBs coached together with the current one (lib/teamLead.js): Escalations and Escalations US coach with
+// Service Recovery. { setting, host, pool, lead }, refreshed each time the Coaches tab opens.
+let coaching = null;
+const coachPool = ()=> coaching && coaching.host === currentLob && coaching.pool?.length ? coaching.pool : [currentLob];
 async function adminCoaches(){
   const lob = esc(currentLob);
   coachDraft = null;
+  if(!isCoachLob(currentLob)){
+    const asked = currentLob;
+    try{ coaching = await coachApi("settings"); }
+    catch(e){
+      coaching = null;
+      if(asked !== currentLob) return;
+      el("#panel").innerHTML = `<div class="card layer span-8"><h2>${lob} coaches</h2><div class="msg err">Could not load the coaching settings: ${esc(e.message)}</div>
+        <p class="muted">Nothing is shown so that coach groups can't be saved against the wrong LOBs. Try again in a minute.</p>
+        <div class="actions"><button id="coachRetry" type="button">Try again</button></div></div>`;
+      el("#coachRetry").onclick = ()=> adminCoaches();
+      return;
+    }
+    if(asked !== currentLob) return;
+    if(coaching.host !== currentLob){
+      el("#panel").innerHTML = `<div class="card layer span-8"><h2>${lob} coaches with ${esc(coaching.host)}</h2>
+        <p>The ${lob} agents share ${esc(coaching.host)}'s team lead and coaches. Their coach groups are made, saved and published on ${esc(coaching.host)}'s Coaches tab, together with ${esc(coaching.pool.filter(l=>l !== coaching.host).join(" and "))}.</p>
+        <div class="actions"><button id="goHost" type="button">Open ${esc(coaching.host)} coaches</button></div></div>`;
+      el("#goHost").onclick = async ()=>{
+        if(!leaveUnsavedOk()) return;
+        currentLob = coaching.host;
+        try{ localStorage.setItem(LOB_KEY, currentLob); }catch{}
+        await renderAdmin();
+      };
+      return;
+    }
+  }
   if(isCoachLob(currentLob)){
     el("#panel").innerHTML = `<div class="card layer span-8"><h2>${lob} is a coach bid group</h2>
       <p>The ${esc(baseLobOf(currentLob))} coaches bid here on coach shells, like agents do in a LOB. Use the other tabs as usual: <b>Agents</b> to add coaches and upload their ranks, <b>Shift shells</b>, <b>Bid window</b>, <b>Auto assign</b> and <b>Results</b>.</p>
@@ -1977,7 +3543,7 @@ async function adminCoaches(){
     return;
   }
   el("#panel").innerHTML = `
-
+    <div class="card layer span-12" id="leadCard"><h2>${lob} team lead</h2><div class="muted">Loading</div></div>
     <div class="card layer" id="coachSuggest">
       <h2>${lob} coach schedules</h2>
       <p class="muted">The app works out the best coach schedules from the ${lob} shift shells and the agents' assigned shifts: the set where agents share the most hours with their own coach once they are shared out evenly.</p>
@@ -2104,6 +3670,92 @@ async function adminCoaches(){
   renderCoachTeams();
   setupCoachSuggest(groupsFor);
   renderCoachBid();
+  renderLeadCard();
+}
+
+// Clears the LOB's saved coach groups, for every LOB in its pool: { error }.
+async function clearCoachGroups(lob){
+  if(coachPool().length > 1){ try{ await coachApi("save", { rows: [] }); return { error: null }; }catch(e){ return { error: e }; } }
+  return sb.rpc("replace_coach_assignments", { p_lob: lob, p_rows: [] });
+}
+
+// The LOB's team lead (sees every coach and agent in the LOB, view only) and the LOBs that share
+// its lead and coaches. Saved in app_settings "lob_coaching" through api/coaching.js.
+async function renderLeadCard(note){
+  const box = el("#leadCard"); if(!box || !coaching) return;
+  const lob = currentLob, entry = coaching.setting?.[lob] || {};
+  let pending = coaching.lead || "";
+  const hostedElsewhere = l => Object.entries(coaching.setting || {}).some(([h, v])=>h !== lob && (v?.with || []).includes(l));
+  const hostsOthers = l => ((coaching.setting || {})[l]?.with || []).length > 0;
+  const options = adminLobs.filter(l=>l !== lob && !isCoachLob(l) && !NON_BID_LOBS.includes(l) && !hostedElsewhere(l) && !hostsOthers(l));
+  const [{ data: who }, { data: coachRows }] = await Promise.all([
+    pending ? sb.from("agents").select("name,lob,excluded").eq("email", pending).maybeSingle() : Promise.resolve({ data: null }),
+    sb.from("coaches").select("lob"),
+  ]);
+  if(lob !== currentLob || !el("#leadCard")) return;
+  const ownCoaches = new Set((coachRows || []).map(c=>c.lob));
+  const offered = options.filter(l=>!ownCoaches.has(l));
+  const leadText = email => !email ? `<span class="muted">No team lead yet.</span>`
+    : `<b>${esc(email === coaching.lead && who ? who.name : email)}</b> <span class="muted">${esc(email)}</span>${email === coaching.lead && who?.excluded ? ` <span class="pill">not bidding</span>` : ""}`;
+  box.innerHTML = `<h2>${esc(lob)} team lead</h2>
+    ${coaching.error ? `<div class="msg err">${esc(coaching.error)}</div>` : ""}
+    ${note ? `<div class="msg good">${note}</div>` : ""}
+    <p class="muted">The team lead signs in like an agent and sees every ${esc(coachPool().join(", "))} coach with their agents and shifts. View only: no ranks, bids or admin screens. Leads don't bid, so they can sign in even when they're not bidding.</p>
+    <div class="lead-now" id="leadNow">${leadText(pending)}</div>
+    <div class="row" style="align-items:end">
+      <div style="max-width:340px"><label for="leadFind">Find the team lead by name or email</label>
+        <input id="leadFind" type="search" autocomplete="off" data-lpignore="true" data-1p-ignore placeholder="For example Victor Hale" /></div>
+    </div>
+    <div id="leadList"></div>
+    ${offered.length || (entry.with || []).length ? `<label style="margin-top:12px">LOBs that share ${esc(lob)}'s team lead and coaches</label>
+      <div class="daypick" id="leadWith">${[...new Set([...(entry.with || []), ...offered])].map(l=>`<label><input type="checkbox" value="${esc(l)}" ${(entry.with || []).includes(l) ? "checked" : ""}/> ${esc(l)}</label>`).join("")}</div>
+      <p class="muted">Their agents are shared out between the ${esc(lob)} coaches together with the ${esc(lob)} agents, and the team lead sees them too. Only LOBs with no coaches of their own are listed.</p>` : ""}
+    <div class="actions">
+      <button id="leadSave" type="button">Save</button>
+      <button class="ghost" id="leadClear" type="button" ${coaching.lead ? "" : "disabled"}>Clear team lead</button>
+      <button class="ghost" id="leadPreview" type="button" ${coaching.lead ? "" : "disabled"}>Preview lead page</button>
+    </div>
+    <div id="leadMsg"></div><div id="leadPreviewOut"></div>`;
+  let timer = null;
+  el("#leadFind").oninput = ()=>{
+    clearTimeout(timer);
+    const q = el("#leadFind").value.trim().replace(/[%,()*]/g, "");
+    if(q.length < 2){ el("#leadList").innerHTML = ""; return; }
+    timer = setTimeout(async ()=>{
+      const { data, error } = await sb.from("agents").select("id,name,email,lob,excluded").or(`name.ilike.%${q}%,email.ilike.%${q}%`).order("name").limit(8);
+      if(!el("#leadList")) return;
+      if(error){ el("#leadList").innerHTML = `<div class="msg err">${esc(error.message)}</div>`; return; }
+      el("#leadList").innerHTML = !data.length ? `<p class="muted">Nobody found.</p>` : `<table><tbody>${data.map(a=>`<tr><td><b>${esc(a.name)}</b> <span class="muted">${esc(a.email || "no email")}</span></td>
+        <td class="muted">${esc(a.lob || "")}${a.excluded ? " (not bidding)" : ""}</td>
+        <td style="text-align:right">${a.email ? `<button class="small" data-lead-pick="${esc(a.email)}" type="button">Pick</button>` : ""}</td></tr>`).join("")}</tbody></table>`;
+      el("#leadList").querySelectorAll("[data-lead-pick]").forEach(b=>{ b.onclick = ()=>{
+        pending = b.dataset.leadPick;
+        el("#leadNow").innerHTML = `${leadText(pending)} <span class="pill warn">not saved yet</span>`;
+        el("#leadList").innerHTML = ""; el("#leadFind").value = "";
+      }; });
+    }, 250);
+  };
+  const save = async lead => {
+    const withLobs = [...document.querySelectorAll("#leadWith input:checked")].map(x=>x.value);
+    const added = withLobs.filter(l=>!(entry.with || []).includes(l));
+    if(added.length && !confirm(`${added.join(" and ")} will share ${lob}'s team lead and coaches.\n\nTheir agents join the ${lob} coach groups, and their Coaches tab will point here. Continue?`)) return;
+    el("#leadSave").disabled = true;
+    try{ await coachApi("set-lead", { lead, with: withLobs }); }
+    catch(e){ el("#leadSave").disabled = false; el("#leadMsg").innerHTML = `<div class="msg err">${esc(e.message)}</div>`; return; }
+    await adminCoaches();
+    renderLeadCard(lead ? `Saved. ${esc(lead)} is the ${esc(lob)} team lead${withLobs.length ? `, also for ${esc(withLobs.join(" and "))}` : ""}.` : "Saved. No team lead now.");
+  };
+  el("#leadSave").onclick = ()=> save(pending || null);
+  el("#leadClear").onclick = ()=>{ if(confirm(`Clear the ${lob} team lead?
+
+They will no longer see the ${lob} coaches and agents.`)) save(null); };
+  el("#leadPreview").onclick = async ()=>{
+    const out = el("#leadPreviewOut");
+    out.innerHTML = `<p class="muted">Loading the lead page</p>`;
+    let d; try{ d = await authedFetch("/api/workforce", { method:"POST", body: JSON.stringify({ report:"lead", action:"preview", lob }) }); }
+    catch(e){ out.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; return; }
+    out.innerHTML = `<div class="lead-preview"><div class="msg warn">Preview: what ${esc(d.leadEmail || "the team lead")} sees.</div>${leadPageHtml(d)}</div>`;
+  };
 }
 
 // The suggested coach schedules for the LOB, and picking a coach for each.
@@ -2123,22 +3775,46 @@ async function setupCoachSuggest(groupsFor){
   const savedCount = setting.error ? null : setting.data?.coach_count;
   countBox.value = savedCount || (coaches || []).length || groups.filter(g=>g.members > 0).length || 1;
   let result = null;
+  // The schedule being edited by hand (its row index), and the coach picked for each row, kept
+  // while the table is drawn again.
+  let editingRow = null, picks = [];
   const pct = (a, b) => b ? Math.round(100 * a / b) : 0;
+  const keepPicks = ()=>{ out.querySelectorAll("tr[data-cs]").forEach(tr=>{
+    const sel = tr.querySelector(".cs-coach"); if(!sel) return;
+    picks[Number(tr.dataset.cs)] = { coach: sel.value, name: tr.querySelector(".cs-name").value, group: tr.querySelector(".cs-group").value };
+  }); };
   function render(){
     if(!result){ out.innerHTML = ""; return; }
     if(result.note){ out.innerHTML = `<div class="msg warn">${esc(result.note)}</div>`; return; }
-    const coachOpts = sel => `<option value="">Pick a coach</option>${(coaches || []).map(c=>`<option value="${c.id}" ${c.id === sel ? "selected" : ""}>${esc(c.name)}</option>`).join("")}<option value="new">+ New coach</option>`;
-    const groupOpts = `<option value="">Coach group in Assembled (optional)</option>${groups.map(g=>`<option value="${esc(g.id)}">${esc(g.name)}</option>`).join("")}`;
+    keepPicks();
+    const coachOpts = sel => `<option value="">Pick a coach</option>${(coaches || []).map(c=>`<option value="${c.id}" ${String(c.id) === sel ? "selected" : ""}>${esc(c.name)}</option>`).join("")}<option value="new" ${sel === "new" ? "selected" : ""}>+ New coach</option>`;
+    const groupOpts = sel => `<option value="">Coach group in Assembled (optional)</option>${groups.map(g=>`<option value="${esc(g.id)}" ${g.id === sel ? "selected" : ""}>${esc(g.name)}</option>`).join("")}`;
+    const cols = coachBidOn ? 3 : 4;
+    const editor = (sh, i) => `<tr class="cs-editor" data-cs-edit="${i}"><td colspan="${cols}">
+      <label>Days they work</label>
+      <div class="daypick">${DAY_NAMES.map((d, n)=>`<label><input type="checkbox" value="${n}" ${String(sh.days).split(",").includes(String(n)) ? "checked" : ""}/> ${d}</label>`).join("")}</div>
+      <div class="row">
+        <div><label>Start time</label><input class="cse-start" type="time" value="${esc(String(sh.start_local).slice(0, 5))}" /></div>
+        <div><label>End time</label><input class="cse-end" type="time" value="${esc(String(sh.end_local).slice(0, 5))}" /></div>
+        <div><label>Timezone</label><select class="cse-tz">${[...new Set([sh.timezone, ...TZ_LIST])].map(t=>`<option ${t === sh.timezone ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></div>
+      </div>
+      <div class="actions"><button class="small cse-save" type="button">Save schedule</button><button class="small ghost cse-cancel" type="button">Cancel</button></div>
+      <div class="cse-msg"></div></td></tr>`;
     const cur = result.currentFit;
     out.classList.remove("muted");
     out.innerHTML = `
       <p>With these ${result.schedules.length} schedules, agents share <b>${pct(result.together, result.hours)}%</b> of their hours with their own coach, and <b>${pct(result.covered, result.hours)}%</b> of their hours have at least one coach on.
         ${cur ? `<span class="muted">The coach schedules set now: ${pct(cur.together, cur.hours)}% and ${pct(cur.covered, cur.hours)}%.</span>` : ""}</p>
       <table><thead><tr><th>Coach schedule</th><th>Agents</th><th>Hours together</th>${coachBidOn ? "" : "<th>Coach</th>"}</tr></thead><tbody>
-        ${result.schedules.map((x, i)=>`<tr data-cs="${i}"><td><b>${esc(describeShell(x.shell, false))}</b></td><td>${x.agents}</td><td>${pct(x.together, x.hours)}%</td>
-          ${coachBidOn ? "" : `<td><select class="cs-coach" aria-label="Coach for this schedule">${coachOpts(null)}</select>
-            <div class="cs-new" hidden><input class="cs-name" maxlength="60" placeholder="Coach name" /><select class="cs-group">${groupOpts}</select></div></td>`}</tr>`).join("")}
+        ${result.schedules.map((x, i)=>{ const p = picks[i] || {}; return `<tr data-cs="${i}"><td><b>${esc(describeShell(x.shell, false))}</b>
+            ${x.edited ? `<span class="pill" title="Changed by hand from the Smart Scheduling pick">edited</span>` : ""}
+            ${editingRow === i ? "" : `<button class="small ghost cs-edit" data-i="${i}" type="button" aria-label="Edit this coach schedule">Edit</button>`}</td>
+          <td>${x.agents}</td><td>${pct(x.together, x.hours)}%</td>
+          ${coachBidOn ? "" : `<td><select class="cs-coach" aria-label="Coach for this schedule">${coachOpts(p.coach)}</select>
+            <div class="cs-new" ${p.coach === "new" ? "" : "hidden"}><input class="cs-name" maxlength="60" placeholder="Coach name" value="${esc(p.name || "")}" /><select class="cs-group">${groupOpts(p.group)}</select></div></td>`}</tr>
+          ${editingRow === i ? editor(x.shell, i) : ""}`; }).join("")}
       </tbody></table>
+      <p class="muted">Click Edit on a schedule to change its days or times. The agents and hours together are worked out again for the schedules as edited.</p>
       ${coachBidOn ? `<p class="muted">The ${esc(lob)} coaches bid on the coach shifts in the coach bid below, so nobody is picked here. If you change the number of coaches, replace the coach shifts in its step 1.</p>`
         : `<div id="csUnused"></div>
       <p class="muted">To skip a coach bid, pick a coach for each schedule and click Use these schedules. To let the coaches bid instead, use the coach bid below.</p>
@@ -2154,9 +3830,36 @@ async function setupCoachSuggest(groupsFor){
       unused();
       el("#csApply").onclick = applyPicks;
     }
+    out.querySelectorAll(".cs-edit").forEach(b=>{ b.onclick = ()=>{ editingRow = Number(b.dataset.i); render(); }; });
+    const ed = out.querySelector("tr.cs-editor");
+    if(ed){
+      ed.querySelector(".cse-cancel").onclick = ()=>{ editingRow = null; render(); };
+      ed.querySelector(".cse-save").onclick = ()=> saveEdit(ed);
+    }
     coachSuggestion = result.schedules?.length ? { lob, schedules: result.schedules } : null;
     if(el("#cbS1")) renderCoachBid();
   }
+  // A schedule changed by hand: the whole set is scored again, so each row's agents and hours
+  // together, and the totals, match the schedules as edited.
+  async function saveEdit(ed){
+    const i = Number(ed.dataset.csEdit), msg = ed.querySelector(".cse-msg");
+    const days = [...ed.querySelectorAll(".daypick input:checked")].map(c=>c.value);
+    const shell = { ...result.schedules[i].shell, days: days.join(","), start_local: ed.querySelector(".cse-start").value, end_local: ed.querySelector(".cse-end").value, timezone: ed.querySelector(".cse-tz").value };
+    if(!days.length || !shell.start_local || !shell.end_local){ msg.innerHTML = `<div class="msg err">Pick at least one day, and start and end times.</div>`; return; }
+    if(shell.start_local === shell.end_local){ msg.innerHTML = `<div class="msg err">Start and end cannot be the same time.</div>`; return; }
+    ed.querySelector(".cse-save").disabled = true; msg.innerHTML = `<p class="muted">Working out the agents and hours together</p>`;
+    const shells = result.schedules.map((x, j)=> j === i ? shell : x.shell);
+    let next;
+    try{ next = await coachApi("suggest", { schedules: shells }); }catch(e){ ed.querySelector(".cse-save").disabled = false; msg.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; return; }
+    if(lob !== currentLob || !el("#csOut")) return;
+    if(next.note){ ed.querySelector(".cse-save").disabled = false; msg.innerHTML = `<div class="msg warn">${esc(next.note)}</div>`; return; }
+    const edited = result.schedules.map((x, j)=> x.edited || j === i);
+    keepPicks();
+    result = { ...next, currentFit: next.currentFit || result.currentFit, schedules: next.schedules.map((x, j)=>({ ...x, edited: edited[j] })) };
+    editingRow = null; render();
+  }
+  // Running Smart Scheduling again replaces the schedules, so edits made by hand are lost.
+  const okToRerun = ()=> !result?.schedules?.some(x=>x.edited) || confirm("Run Smart Scheduling again?\n\nThis replaces the coach schedules shown, including the ones you edited.");
   async function applyPicks(){
     const msg = el("#csMsg"), rows = [...out.querySelectorAll("tr[data-cs]")].map(tr=>{
       const x = result.schedules[Number(tr.dataset.cs)], v = tr.querySelector(".cs-coach").value;
@@ -2187,10 +3890,12 @@ async function setupCoachSuggest(groupsFor){
     out.classList.add("muted"); out.innerHTML = "Working out the best coach schedules";
     try{ result = await coachApi("suggest", { count:k }); }catch(e){ out.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; return; }
     if(lob !== currentLob || !el("#csOut")) return;
+    editingRow = null; picks = [];
     render();
   }
-  el("#csRun").onclick = run;
+  el("#csRun").onclick = ()=>{ if(okToRerun()) run(); };
   countBox.onchange = async ()=>{
+    if(!okToRerun()) return;
     const k = Math.round(Number(countBox.value));
     if(k >= 1 && k <= 50) await sb.from("coach_lob_settings").upsert({ lob, coach_count:k, updated_at:new Date().toISOString() }, { onConflict:"lob" });
     run();
@@ -2205,7 +3910,7 @@ async function loadCoachGroups(coaches, saved){
   if(!coaches.length){ box.innerHTML = `Add the ${esc(currentLob)} coaches first.`; return; }
   const lob = currentLob;
   const [{ data: agents }, plan, pubRes, resultsPub] = await Promise.all([
-    sb.from("agents").select("id,name,email").eq("lob", lob).eq("excluded", false),
+    sb.from("agents").select("id,name,email,lob").in("lob", coachPool()).eq("excluded", false),
     coachApi("plan").catch(e=>({ error: e.message })),
     sb.from("coach_lob_settings").select("coaches_published_at,coaches_published_by").eq("lob", lob).maybeSingle(),
     lobPublished(lob),
@@ -2218,7 +3923,7 @@ async function loadCoachGroups(coaches, saved){
   const { data: asg } = ids.length ? await selectAll(()=>sb.from("assignments").select("id,agent_id,shift_shells(days,start_local,end_local,timezone,set_name)").in("agent_id", ids)) : { data: [] };
   const agentById = Object.fromEntries((agents || []).map(a=>[a.id, a])), shiftOf = Object.fromEntries((asg || []).map(a=>[a.agent_id, a.shift_shells]));
   const minutesOf = Object.fromEntries((plan.rows || []).map(r=>[r.agent_id, r.agentMinutes]));
-  // Saved groups first; agents with a shift who are not in them yet show as "No coach yet".
+  // Saved groups first; agents with a shift who are not in them show as "No coach".
   // The saved groups, while they still match the coaches. Otherwise (none saved yet, or a coach
   // was added or removed since) a fresh split from the coaches' schedules is shown straight away,
   // to check and save. Moves made by hand are kept until saved or shared out again.
@@ -2234,6 +3939,7 @@ async function loadCoachGroups(coaches, saved){
   coachDraft.overlap = plan.overlap || {};
   coachDraft.fresh = plan.rows || [];
   const draft = coachDraft;
+  const pool = coachPool(), pooled = pool.length > 1, lobTag = a => pooled && a.lob ? ` <span class="pill">${esc(a.lob)}</span>` : "";
   const render = ()=>{
     const coachById = Object.fromEntries(coaches.map(c=>[c.id, c]));
     const ov = (a, c) => draft.overlap[a]?.[c] ?? 0;
@@ -2261,28 +3967,30 @@ async function loadCoachGroups(coaches, saved){
         : draft.auto === "placed" ? `<div class="msg warn">Placed ${draft.placedCount} agent${draft.placedCount===1?"":"s"} who had no coach: each went to a coach with fewer agents and the closest schedule. Everyone else kept their coach. Not saved yet: click <b>Save coach groups</b> to keep it.</div>`
         : draft.auto === "shuffle" ? `<div class="msg warn">Reshuffled at random: ${draft.moved} of ${draft.rows.length} agents have a different coach, still about the same number each. This ignores schedules, so check the hours together. <b>Share agents out again</b> goes back to the best fit by schedule. Not saved yet: click <b>Save coach groups</b> to keep it.</div>`
         : `<div class="msg warn">${draft.auto === "changed" ? "The coaches changed since the groups were saved, so this is a new split" : "Worked out automatically from each coach's schedule"}: about the same number of agents each, matched to their hours. Not saved yet. Check it, move anyone you need to, then click <b>Save coach groups</b>.</div>`}
+      ${pooled ? `<p class="muted">Shared out together: ${esc(pool.join(", "))} agents, about the same number for each coach.${coachPub?.at ? ` Until the database update that goes live with this feature, only ${esc(lob)} agents see their coach's name.` : ""}</p>` : ""}
       ${plan.noShift?.length ? `<p class="muted">Not included (no assigned shift yet): ${esc(plan.noShift.join(", "))}.</p>` : ""}
-      ${!draft.rows.length ? `<p class="muted">No ${esc(lob)} agents have an assigned shift yet, so there is nobody to share out.</p>`
+      ${!draft.rows.length ? `<p class="muted">No ${esc(pool.join(", "))} agents have an assigned shift yet, so there is nobody to share out.</p>`
       : `<p class="muted">Week used for times: ${esc(plan.weekStart || "")}. "Together" is how many of the agent's hours a week their coach is also working.</p>
       ${blocks.map(b=>{
         const total = b.rows.reduce((n, r)=>n + (minutesOf[r.agent_id] || 0), 0), together = b.rows.reduce((n, r)=>n + (b.c ? ov(r.agent_id, b.c.id) : 0), 0);
         return `<div class="coach-block">
-          <div class="coach-head"><b>${b.c ? esc(b.c.name) : "No coach yet"}</b>
+          <div class="coach-head"><b>${b.c ? esc(b.c.name) : "No coach"}</b>
             ${b.c ? `<span class="muted">${esc(describeShell(b.c, false))}</span>` : ""}
             <span class="pill ${b.c ? "ok" : "warn"}">${b.rows.length} agent${b.rows.length===1?"":"s"}</span>
             ${b.c && total ? `<span class="muted">${Math.round(100 * together / total)}% of their hours together</span>` : ""}</div>
           <table><tbody>${b.rows.map(r=>{
             const a = agentById[r.agent_id] || { name:`Agent ${r.agent_id}` }, mine = minutesOf[r.agent_id] || 0, o = b.c ? ov(r.agent_id, b.c.id) : 0;
             const low = b.c && mine && o < mine / 2;
-            return `<tr><td>${esc(a.name)}</td><td class="muted">${shiftOf[r.agent_id] ? esc(describeShell(shiftOf[r.agent_id], false)) : ""}</td>
+            return `<tr><td>${esc(a.name)}${lobTag(a)}</td><td class="muted">${shiftOf[r.agent_id] ? esc(describeShell(shiftOf[r.agent_id], false)) : ""}</td>
               <td>${b.c ? `<span class="${low ? "pill warn" : ""}" title="Hours a week both are working">${hrs(o)} of ${hrs(mine)} h together</span>` : ""}</td>
               <td style="text-align:right"><select class="ct-move" data-agent="${r.agent_id}" aria-label="Coach for ${esc(a.name)}">
-                ${b.c ? "" : `<option value="">Pick a coach</option>`}
+                <option value="" ${b.c ? "" : "selected"}>No coach</option>
                 ${coaches.map(c=>`<option value="${c.id}" ${c.id === r.coach_id ? "selected" : ""}>${esc(c.name)} (${hrs(ov(r.agent_id, c.id))} h)</option>`).join("")}
               </select></td></tr>`; }).join("")}</tbody></table></div>`; }).join("")}`}`;
     box.querySelectorAll("select.ct-move").forEach(s=>{ s.onchange = ()=>{
-      const r = draft.rows.find(x=>x.agent_id === Number(s.dataset.agent)); if(!r || !s.value) return;
-      r.coach_id = Number(s.value); draft.changed = true; draft.manual = true; draft.auto = "hand"; render();
+      // "No coach" leaves the agent unassigned; saving drops them from the coach groups.
+      const r = draft.rows.find(x=>x.agent_id === Number(s.dataset.agent)); if(!r) return;
+      r.coach_id = s.value ? Number(s.value) : null; draft.changed = true; draft.manual = true; draft.auto = "hand"; render();
     }; });
     el("#ctShuffle").onclick = async ()=>{
       if(draft.manual && !confirm("Reshuffle at random?\n\nThis replaces the groups shown, including your moves made by hand. Nothing is saved until you click Save.")) return;
@@ -2329,10 +4037,13 @@ async function loadCoachGroups(coaches, saved){
     el("#ctSave").onclick = async ()=>{
       if(coachPub?.at && !confirm(`The ${lob} coach groups are published, so agents will see the new coaches as soon as you save.\n\nTo check them first, click Cancel, then Unpublish coach groups.\n\nSave now?`)) return;
       const missing = draft.rows.filter(r=>!coachById[r.coach_id]).length;
-      if(missing && !confirm(`${missing} agent${missing===1?" has":"s have"} no coach and will be left out. Save anyway?`)) return;
+      if(missing && !confirm(`${missing} agent${missing===1?" has":"s have"} no coach and will be saved without one. Save anyway?`)) return;
       const rows = draft.rows.filter(r=>coachById[r.coach_id]).map(r=>({ agent_id:r.agent_id, coach_id:r.coach_id, overlap_minutes: ov(r.agent_id, r.coach_id) }));
       el("#ctSave").disabled = true;
-      const { error } = await sb.rpc("replace_coach_assignments", { p_lob: lob, p_rows: rows });
+      // A LOB coached together with others saves through the server (the RPC only takes one LOB).
+      let error = null;
+      if(pooled){ try{ await coachApi("save", { rows }); }catch(e){ error = e; } }
+      else ({ error } = await sb.rpc("replace_coach_assignments", { p_lob: lob, p_rows: rows }));
       if(error){ el("#ctSave").disabled = false; el("#ctMsg").innerHTML = `<div class="msg err">${esc(error.message)}</div>`; return; }
       draft.changed = false;
       coachDraft = null; await adminCoaches();
@@ -2489,7 +4200,7 @@ async function renderCoachBid(note){
       ${people.some(x=>x.rank == null) && winState !== "none" ? `<p class="msg warn">${people.filter(x=>x.rank == null).length} coach${people.filter(x=>x.rank == null).length===1?" has":"es have"} no rank yet. Type them before you assign the coach shifts (step 4): a coach with no rank gets a random shift, even if they bid.</p>` : ""}
       ${people.length && shells.length && people.length !== shells.length ? `<p class="msg warn">${people.length} coaches for ${shells.length} coach shifts. Each shift takes 1 coach${people.length > shells.length ? ", so some coaches will get none" : ""}. Set the number of coaches in Smart Scheduling to ${people.length} and replace the coach shifts in step 1, or add or remove coaches.</p>` : ""}
       <label for="cbFind">Add a coach: find by name or email</label>
-      <input id="cbFind" type="search" name="coach-search" autocomplete="off" data-lpignore="true" data-1p-ignore placeholder="For example Nora" />
+      <input id="cbFind" type="search" name="coach-search" autocomplete="off" data-lpignore="true" data-1p-ignore placeholder="For example Rosa" />
       <div id="cbFindMsg"></div><div id="cbList"></div>`)}
     ${step(2, "Coach bid window", `<p>${winText} ${people.length ? `${[...bidders].filter(id=>byId[id]).length} of ${people.length} coaches have bid.` : ""}</p>
       <div class="row">
@@ -2592,7 +4303,7 @@ async function renderCoachBid(note){
       if(e) return fail(e);
       if(!c) added++;
     }
-    const { error: clearErr } = await sb.rpc("replace_coach_assignments", { p_lob: lob, p_rows: [] });
+    const { error: clearErr } = await clearCoachGroups(lob);
     if(clearErr) return fail(clearErr);
     coachForceFresh = true; coachDraft = null;
     await adminCoaches();
@@ -2616,7 +4327,7 @@ async function renderCoachBid(note){
     if(shellIds.length) steps.push(["rankings of the coach shifts", ()=> sb.from("bids2").delete().in("shift_id", shellIds)]);
     steps.push(["coach bid window", ()=> sb.from("bid_windows").delete().eq("lob", group)]);
     if(shellIds.length) steps.push(["coach shifts", ()=> sb.from("shift_shells").delete().in("id", shellIds)]);
-    steps.push(["saved coach groups", ()=> sb.rpc("replace_coach_assignments", { p_lob: lob, p_rows: [] })]);
+    steps.push(["saved coach groups", ()=> clearCoachGroups(lob)]);
     steps.push(["publishing", ()=> sb.from("coach_lob_settings").update({ coaches_published_at: null, coaches_published_by: null }).eq("lob", lob)]);
     steps.push(["coaches' results publishing", ()=> sb.from("published_results").delete().eq("lob", group)]);
     if(everyone.length) steps.push(["coach ranks", ()=> sb.from("agents").update({ rank: null }).in("id", everyone)]);
@@ -2641,7 +4352,7 @@ function coachGroupFor(groups, personName){
   return hits.length === 1 ? hits[0] : null;
 }
 // Which existing coach a coach bid result belongs to: the one already linked to that person, else
-// the same full name, else a coach named by first name only ("Sam" for Sam Rivera) when only one
+// the same full name, else a coach named by first name only ("Rosa" for Rosa Diaz) when only one
 // coach has that first name. Each coach is matched once. null means the result adds a new coach.
 function matchCoaches(coaches, rows){
   const norm = t => String(t || "").trim().toLowerCase().replace(/\s+/g, " ");
@@ -2746,13 +4457,15 @@ async function adminPush(){
       <p>This creates real events on the Assembled staffing timeline for every assigned agent, on every matching day in the range. Always preview first.</p>
       <p>Shifts already in Assembled with the same agent, activity type, start and end are skipped, so re-running a range is safe.</p>
       <p>Any day where an agent already has something in Assembled at the shift's time (time off, a training, a change made by hand, or an old schedule not deleted yet) is skipped too, and the preview lists those days.</p>
-    </aside>`;
+    </aside>
+    ${breaksCardHTML(currentLob)}`;
   el("#previewBtn").onclick = ()=> doPush(true);
   el("#pushBtn").onclick = ()=> doPush(false);
   document.querySelectorAll('input[name="pWho"]').forEach(r=>{
     r.onchange = ()=>{ el("#pPickBox").hidden = !el("#pWhoSome").checked; el("#pMsg").innerHTML = ""; };
   });
   loadPushPicker();
+  setupBreaks();
   try{
     const b = await authedFetch("/api/activity-types");
     const list = b.activity_types || [];
@@ -2868,6 +4581,9 @@ async function doPush(dryRun){
       <details class="conflict-list"${conflicts.length <= 15 ? " open" : ""}><summary>Show the ${conflicts.length} skipped day${conflicts.length===1?"":"s"}</summary>
       <table><thead><tr><th>Agent</th><th>Day</th><th>Already in Assembled</th></tr></thead><tbody>
       ${conflicts.map(c=>`<tr><td>${esc(c.name)}</td><td>${esc(fmtDate(c.date))}</td><td>${esc(c.found)}</td></tr>`).join("")}</tbody></table></details>`;
+    const inactive = b.inactive || [];
+    if(inactive.length) html += `<div class="msg warn">${inactive.length} agent${inactive.length===1?" is":"s are"} no longer active in Assembled, so ${b.dryRun ? "their shifts will be" : "their shifts were"} left out (Assembled refuses them). Mark them as not bidding on the Agents tab:
+      ${inactive.map(x=>`${esc(x.name)} (${x.reason === "deleted" ? "deleted in Assembled" : x.reason === "ended" ? `ended ${esc(fmtDate(x.endDate))}` : `starts ${esc(fmtDate(x.startDate))}`}, ${x.shifts} shift${x.shifts===1?"":"s"})`).join("; ")}.</div>`;
     if(b.skipped?.length) html += `<div class="msg warn">Skipped: ${b.skipped.map(esc).join("<br>")}</div>`;
     if(b.note) html += `<div class="msg warn">${esc(b.note)}</div>`;
     msg.innerHTML = html;
@@ -2875,8 +4591,492 @@ async function doPush(dryRun){
   el("#previewBtn").disabled = false; el("#pushBtn").disabled = false;
 }
 
+// ---- Breaks and lunch (api/breaks.js, lib/breaks.js, supabase/breaks.sql)
+// Uses the dates and "Who to update" from the card above. Add breaks and lunch: days with none yet get
+// Break, Lunch, Break, spread out so agents are not all off at once. Optimize breaks: every day's breaks
+// and lunch move to the intervals with the best net staffing (forecast with Erlang C, minus required).
+const BR_CHANNELS = ["phone", "chat", "email", "sms", "social"];
+const etTime = t => new Date(t * 1000).toLocaleTimeString("en-US", { timeZone:APP_TZ, hour:"numeric", minute:"2-digit" });
+let breaksPreview = null;
+function breaksCardHTML(lob){
+  return `<div class="card layer span-8" id="breaksCard">
+      <h2>Breaks and lunch</h2>
+      <p class="muted" style="margin-top:0">For ${esc(lob)}, using the dates and <b>Who to update</b> above. Each day gets Break, Lunch, Break: 15 minutes, 1 hour, 15 minutes. Always previews first; nothing changes in Assembled until you apply.</p>
+      <div class="actions">
+        <button class="ghost" id="brAdd" type="button">Add breaks and lunch</button>
+        <button class="ghost" id="brOpt" type="button">Optimize breaks</button>
+      </div>
+      <details class="br-settings" id="brSettings">
+        <summary>Net staffing settings for ${esc(lob)}</summary>
+        <div id="brSetBody" class="muted">Loading</div>
+      </details>
+      <div id="brMsg"></div>
+    </div>
+    <aside class="note span-4 drop">
+      <h3>Break rules</h3>
+      <ol>
+        <li><b>1st break</b> starts 1 to 3 hours after the shift starts.</li>
+        <li><b>Lunch</b> starts 1 to 3.5 hours after the 1st break ends.</li>
+        <li><b>2nd break</b> starts 1 to 3.5 hours after lunch ends, and ends 1 to 3 hours before the shift ends.</li>
+        <li>Breaks and lunch only go on working time, never on a meeting, training, 1 on 1 or time off.</li>
+      </ol>
+      <p><b>Add breaks and lunch</b> fills in days that have none yet, spread out so agents are not all off at the same time.</p>
+      <p><b>Optimize breaks</b> moves every break and lunch to where net staffing is best: it works out the staff each 15 minutes needs from the Assembled forecast (Erlang C, with the settings on the left) and takes breaks where you are least short.</p>
+    </aside>`;
+}
+function setupBreaks(){
+  if(!el("#breaksCard")) return;
+  el("#brAdd").onclick = ()=> previewBreaks("add");
+  el("#brOpt").onclick = ()=> previewBreaks("optimize");
+  el("#brSettings").addEventListener("toggle", ()=>{ if(el("#brSettings").open && !el("#brSettings").dataset.loaded) loadBreakSettings(); });
+}
+let brQueues = null;
+async function loadBreakSettings(){
+  const box = el("#brSetBody"), lob = currentLob;
+  el("#brSettings").dataset.loaded = "1";
+  const [{ data: row, error }, q] = await Promise.all([
+    sb.from("break_settings").select("*").eq("lob", lob).maybeSingle(),
+    brQueues ? Promise.resolve({ queues: brQueues }) : authedFetch("/api/breaks", { method:"POST", body: JSON.stringify({ action:"queues", lob }) }).catch(e=>({ error: e.message })),
+  ]);
+  if(error){ box.innerHTML = `<div class="msg warn">${/break_settings/.test(error.message) || ["42P01","PGRST205"].includes(error.code) ? "Run supabase/breaks.sql in Supabase first, to save these settings. Until then Optimize breaks uses a phone queue named like the LOB, 6 minute handle time, 80% in 60 seconds." : esc(error.message)}</div>`; return; }
+  if(q.error){ box.innerHTML = `<div class="msg err">${esc(q.error)}</div>`; return; }
+  brQueues = q.queues || [];
+  const own = brQueues.find(x=>x.name === lob);
+  const channels = row && Array.isArray(row.channels) && row.channels.length ? row.channels : [{ channel:"phone", queue_id: own ? own.id : "", aht_seconds: 360, concurrency: 1 }];
+  const rowHTML = c => `<div class="br-row">
+      <select class="brCh" aria-label="Channel">${BR_CHANNELS.map(x=>`<option ${x===c.channel?"selected":""}>${x}</option>`).join("")}</select>
+      <select class="brQ" aria-label="Queue">${brQueues.map(x=>`<option value="${esc(x.id)}" ${x.id===c.queue_id?"selected":""}>${esc(x.name)}</option>`).join("")}</select>
+      <label>Handle time <input type="number" class="inline-num brAht" min="10" max="7200" value="${Math.round(c.aht_seconds || 360)}" aria-label="Average handle time in seconds" /> s</label>
+      <label title="Chats one agent handles at the same time">At once <input type="number" class="inline-num brConc" min="1" max="10" value="${c.concurrency || 1}" aria-label="Contacts at once" /></label>
+      <button class="small ghost brDel" type="button" aria-label="Remove this forecast">&times;</button>
+    </div>`;
+  box.classList.remove("muted");
+  box.innerHTML = `
+    <p class="muted" style="margin:6px 0 10px">The Assembled forecasts that make up ${esc(lob)}'s workload. Required staff per 15 minutes is worked out for each with Erlang C and added up; net staffing is the agents on working time minus that. ${row ? `Saved ${esc(fmtET(row.updated_at))}${row.updated_by ? ` by ${esc(row.updated_by)}` : ""}.` : "Not saved yet: these are the defaults."}</p>
+    <div id="brRows">${channels.map(rowHTML).join("")}</div>
+    <div class="actions" style="margin-top:6px"><button class="small ghost" id="brAddRow" type="button">Add a forecast</button></div>
+    <div class="row">
+      <div><label for="brSl">Service level target (%)</label><input id="brSl" type="number" min="1" max="99" value="${Math.round((row ? Number(row.sl_target) : 0.8) * 100)}" /></div>
+      <div><label for="brSlSec">Answered within (seconds)</label><input id="brSlSec" type="number" min="1" max="3600" value="${row ? row.sl_seconds : 60}" /></div>
+    </div>
+    <div class="actions"><button id="brSave" type="button">Save settings</button></div>
+    <div id="brSetMsg"></div>`;
+  const wire = ()=> box.querySelectorAll(".brDel").forEach(b=>{ b.onclick = ()=>{ if(box.querySelectorAll(".br-row").length > 1) b.closest(".br-row").remove(); }; });
+  wire();
+  el("#brAddRow").onclick = ()=>{ el("#brRows").insertAdjacentHTML("beforeend", rowHTML({ channel:"chat", queue_id: own ? own.id : "", aht_seconds: 600, concurrency: 2 })); wire(); };
+  el("#brSave").onclick = async ()=>{
+    const list = [...box.querySelectorAll(".br-row")].map(r=>({ channel: r.querySelector(".brCh").value, queue_id: r.querySelector(".brQ").value,
+      aht_seconds: Number(r.querySelector(".brAht").value), concurrency: Number(r.querySelector(".brConc").value) || 1 }));
+    const sl = Number(el("#brSl").value), slSec = Number(el("#brSlSec").value), msg = el("#brSetMsg");
+    if(list.some(c=>!c.queue_id || !(c.aht_seconds >= 10))){ msg.innerHTML = `<div class="msg err">Every forecast needs a queue and a handle time of at least 10 seconds.</div>`; return; }
+    if(!(sl >= 1 && sl <= 99) || !(slSec >= 1)){ msg.innerHTML = `<div class="msg err">Set the service level as a percent (1 to 99) and seconds.</div>`; return; }
+    const { error } = await sb.from("break_settings").upsert({ lob, channels: list, sl_target: sl / 100, sl_seconds: slSec, updated_at: new Date().toISOString(),
+      updated_by: String(currentUser.email || "").toLowerCase() }, { onConflict:"lob" });
+    msg.innerHTML = error ? `<div class="msg err">${esc(error.message)}</div>` : `<div class="msg good">Saved. Optimize breaks uses these for ${esc(lob)}.</div>`;
+  };
+}
+async function previewBreaks(mode){
+  const msg = el("#brMsg"), lob = currentLob;
+  const startDate = el("#pStart").value, endDate = el("#pEnd").value;
+  if(!startDate || !endDate){ msg.innerHTML = `<div class="msg err">Pick the From and To dates above first.</div>`; return; }
+  const picked = el("#pWhoSome").checked ? [...document.querySelectorAll(".push-pick:checked")].map(c=>Number(c.value)) : null;
+  if(picked && !picked.length){ msg.innerHTML = `<div class="msg err">Tick at least one agent above, or choose "Everyone in ${esc(lob)}".</div>`; return; }
+  el("#brAdd").disabled = el("#brOpt").disabled = true;
+  msg.innerHTML = `<div class="msg warn">Reading ${esc(lob)}'s schedules${mode === "optimize" ? " and forecasts" : ""} from Assembled</div>`;
+  let b;
+  try{ b = await authedFetch("/api/breaks", { method:"POST", body: JSON.stringify({ action:"preview", lob, mode, startDate, endDate, agentIds: picked }) }); }
+  catch(err){ msg.innerHTML = `<div class="msg err">${esc(err.message)}</div>`; el("#brAdd").disabled = el("#brOpt").disabled = false; return; }
+  el("#brAdd").disabled = el("#brOpt").disabled = false;
+  if(b.error){ msg.innerHTML = `<div class="msg warn">${esc(b.error)}</div>`; return; }
+  breaksPreview = b;
+  renderBreaksPreview(picked);
+}
+function renderBreaksPreview(picked){
+  const b = breaksPreview, msg = el("#brMsg"), opt = b.mode === "optimize";
+  const typeName = i => b.types[i].name;
+  const range = `${fmtDate(b.startDate)} to ${fmtDate(b.endDate)}`;
+  const triple = list => list.length ? list.map(e=>`${typeName(e[0])} ${etTime(e[1])}`).join(", ") : `<span class="muted">none</span>`;
+  let html = picked ? `<div class="msg warn">Only ${picked.length} selected agent${picked.length===1?"":"s"}. Nobody else in ${esc(b.lob)} is touched.</div>` : "";
+  html += b.items.length
+    ? `<div class="msg good">Preview only. ${opt ? "Optimize breaks" : "Add breaks and lunch"} for ${esc(b.lob)}, ${esc(range)}: <b>${b.items.length}</b> day${b.items.length===1?"":"s"} ${opt ? "get new break and lunch times" : "get Break, Lunch, Break"}.${b.unchanged ? ` ${b.unchanged} already have the best times and stay as they are.` : ""}${b.alreadyHave ? ` ${b.alreadyHave} already have breaks and are left alone (use Optimize breaks to move them).` : ""}</div>`
+    : `<div class="msg warn">Nothing to change for ${esc(b.lob)}, ${esc(range)}.${b.alreadyHave ? ` All ${b.alreadyHave} days already have breaks; use Optimize breaks to move them.` : ""}${b.unchanged ? ` ${b.unchanged} days already have the best times.` : ""}</div>`;
+  if(opt && b.defaulted) html += `<div class="msg warn">Using default net staffing settings (one phone forecast, 6 minute handle time, 80% in 60 seconds). Set the real ones under Net staffing settings for a better result.</div>`;
+  if(b.items.length) html += `<div class="actions"><button id="brApply" type="button">Apply ${b.items.length} change${b.items.length===1?"":"s"} to Assembled</button></div><div id="brApplyMsg"></div>`;
+  if(b.summary?.length){
+    const cell = (x, y, better) => `${x} &rarr; <b class="${better ? "br-better" : y === x ? "" : "br-worse"}">${y}</b>`;
+    html += `<h3 class="br-h">${opt ? "Net staffing" : "Agents on working time"} per day</h3>
+      <table><thead><tr><th>Day</th><th>${opt ? "Lowest net" : "Fewest working"}</th><th>15 min intervals short</th><th>Agents short, added up</th></tr></thead><tbody>
+      ${b.summary.map(s=>`<tr><td>${esc(fmtDate(s.date))}</td>
+        <td>${cell(s.before.worst, s.after.worst, s.after.worst > s.before.worst)} <span class="muted">at ${esc(etTime(s.after.worstAt))}</span></td>
+        <td>${opt ? cell(s.before.negative, s.after.negative, s.after.negative < s.before.negative) : `<span class="muted">n/a</span>`}</td>
+        <td>${opt ? cell(s.before.short, s.after.short, s.after.short < s.before.short) : `<span class="muted">n/a</span>`}</td></tr>`).join("")}
+      </tbody></table>
+      <p class="muted">Before is the schedule as it is in Assembled now; after is with these ${opt ? "new times" : "breaks"}. ${opt ? "Short means net staffing below zero: fewer agents working than the forecast needs." : "Breaks go where the most agents are working, so nobody's break leaves the floor empty."}</p>`;
+  }
+  if(b.items.length){
+    const shown = b.items.slice(0, 300);
+    html += `<details class="conflict-list"${b.items.length <= 20 ? " open" : ""}><summary>The ${b.items.length} day${b.items.length===1?"":"s"}${b.items.length > shown.length ? ` (first ${shown.length} shown)` : ""}</summary>
+      <table><thead><tr><th>Day</th><th>Agent</th><th>Shift</th>${opt ? "<th>Now</th>" : ""}<th>${opt ? "New" : "Breaks"}</th></tr></thead><tbody>
+      ${shown.map(it=>`<tr><td>${esc(fmtDate(it.date))}</td><td>${esc(it.name)}</td><td class="muted">${esc(etTime(it.shift[0]))}&ndash;${esc(etTime(it.shift[1]))}</td>
+        ${opt ? `<td class="muted">${triple(it.had)}</td>` : ""}<td>Break ${esc(etTime(it.placed[0]))}, Lunch ${esc(etTime(it.placed[1]))}, Break ${esc(etTime(it.placed[2]))}</td></tr>`).join("")}
+      </tbody></table></details><p class="muted">Times are in ET.</p>`;
+  }
+  if(b.skipped?.length) html += `<details class="conflict-list"><summary>${b.skipped.length} day${b.skipped.length===1?"":"s"} skipped</summary>
+    <table><thead><tr><th>Day</th><th>Agent</th><th>Why</th></tr></thead><tbody>
+    ${b.skipped.map(x=>`<tr><td>${esc(fmtDate(x.date))}</td><td>${esc(x.name)}</td><td class="muted">${esc(x.reason)}</td></tr>`).join("")}</tbody></table></details>`;
+  if(b.noAsm?.length) html += `<div class="msg warn">No Assembled id, so left out: ${b.noAsm.map(esc).join(", ")}. Run the sync on the Agents tab.</div>`;
+  msg.innerHTML = html;
+  if(el("#brApply")) el("#brApply").onclick = applyBreaks;
+}
+async function applyBreaks(){
+  const b = breaksPreview, out = el("#brApplyMsg"), btn = el("#brApply");
+  if(!b || !b.items.length) return;
+  const opt = b.mode === "optimize";
+  if(!confirm(`${opt ? "Move the breaks and lunch" : "Add Break, Lunch, Break"} for ${b.items.length} day${b.items.length===1?"":"s"} in Assembled (${b.lob})?${opt ? "\n\nEach day is rewritten as it was, with the breaks and lunch at their new times. Meetings, training and the like stay as they are." : "\n\nNothing else in those days changes."}`)) return;
+  btn.disabled = el("#brAdd").disabled = el("#brOpt").disabled = true;
+  const full = it => ({ ...it, had: undefined, before: it.before.map(([i, s, e])=>[b.types[i].id, s, e]), after: undefined });
+  const done = [], skipped = [], failed = [];
+  for(let i = 0; i < b.items.length; i += 40){
+    out.innerHTML = `<div class="msg warn">Sending to Assembled: ${Math.min(i, b.items.length)} of ${b.items.length} days done</div>`;
+    try{
+      const r = await authedFetch("/api/breaks", { method:"POST", body: JSON.stringify({ action:"apply", lob: b.lob, items: b.items.slice(i, i + 40).map(full) }) });
+      if(r.error){ failed.push({ name:"", date:"", error:r.error }); break; }
+      done.push(...r.done); skipped.push(...r.skipped); failed.push(...r.failed);
+    }catch(err){ failed.push({ name:"", date:"", error: err.message }); break; }
+  }
+  let html = `<div class="msg ${failed.length ? "warn" : "good"}">${opt ? "Moved the breaks and lunch on" : "Added breaks and lunch to"} ${done.length} day${done.length===1?"":"s"} in Assembled.</div>`;
+  if(skipped.length) html += `<div class="msg warn">Left alone: ${skipped.map(x=>`${esc(x.name)} ${x.date ? esc(fmtDate(x.date)) : ""} (${esc(x.reason)})`).join("; ")}.</div>`;
+  if(failed.length) html += `<div class="msg err">${failed.map(x=>`${x.name ? `${esc(x.name)} ${esc(fmtDate(x.date))}: ` : ""}${esc(x.error)}`).join("<br>")}</div>`;
+  out.innerHTML = html;
+  el("#brAdd").disabled = el("#brOpt").disabled = false;
+  breaksPreview = null;
+}
+
+// ---- Apply to Zoho tab (api/zoho.js, lib/zoho.js, supabase/zoho.sql)
+// Each agent's assigned shift becomes a record in Zoho's Employee Schedule Update form. Zoho only knows
+// people by name (usually with a middle name), so the app suggests a match and an admin confirms it.
+let zohoPreview = null;
+const SHORT_DAY = { Sunday:"Sun", Monday:"Mon", Tuesday:"Tue", Wednesday:"Wed", Thursday:"Thu", Friday:"Fri", Saturday:"Sat" };
+const zohoApi = payload => authedFetch("/api/zoho", { method:"POST", body: JSON.stringify({ lob: currentLob, ...payload }) });
+async function adminZoho(){
+  const lob = esc(currentLob);
+  el("#panel").innerHTML = `
+    <div class="card layer span-8">
+      <h2>Apply ${lob} schedules to Zoho</h2>
+      <div id="zStatus" class="muted">Checking the Zoho connection</div>
+      <div class="row">
+        <div><label for="zFrom">From</label><input id="zFrom" type="date" /></div>
+        <div><label for="zTo">To</label><input id="zTo" type="date" /></div>
+      </div>
+      <p class="muted">The dates go on each Zoho record (From and To).</p>
+      <fieldset class="who-box">
+        <legend>Schedule type</legend>
+        <label class="check" for="zKindPerm"><input type="radio" name="zKind" id="zKindPerm" value="permanent" checked />
+          <span><b>Permanent</b> <span class="muted">(for example new bid results): their schedule from From onward</span></span></label>
+        <label class="check" for="zKindRange"><input type="radio" name="zKind" id="zKindRange" value="range" />
+          <span><b>Only for this date range</b> <span class="muted">(a temporary change): their usual schedule applies again after To</span></span></label>
+      </fieldset>
+      <fieldset class="who-box">
+        <legend>Who to send</legend>
+        <label class="check" for="zWhoAll"><input type="radio" name="zWho" id="zWhoAll" value="all" checked />
+          <span>Everyone in ${lob} with an assigned shift <span class="muted" id="zAllCount"></span></span></label>
+        <label class="check" for="zWhoSome"><input type="radio" name="zWho" id="zWhoSome" value="some" />
+          <span>Only the agents I pick <span class="muted">(for testing, or a few people)</span></span></label>
+        <div id="zPickBox" hidden>
+          <div class="bulkbar">
+            <span id="zPickCount">0 selected</span>
+            <button class="small ghost" id="zPickAll" type="button">Select all shown</button>
+            <button class="small ghost" id="zPickNone" type="button">Clear</button>
+            <input id="zPickFilter" class="pick-filter" placeholder="Search names" aria-label="Search names" />
+            <span id="zPickSets"></span>
+          </div>
+          <div id="zPickList" class="pick-list muted">Loading</div>
+        </div>
+      </fieldset>
+      <div class="actions">
+        <button class="ghost" id="zPreview" type="button">Preview</button>
+        <button id="zSend" type="button">Send to Zoho</button>
+      </div>
+      <div id="zMsg"></div>
+    </div>
+    <aside class="note span-4 drop">
+      <h3>What gets sent</h3>
+      <p>One <b>Employee Schedule Update</b> record per agent, in the time tracker:</p>
+      <ol>
+        <li><b>Employee</b>: their name in Zoho. The app suggests a match; check it once and it is remembered.</li>
+        <li><b>Working Hours per Day</b>: paid hours, the shift minus the 1 hour lunch (a 5x9 sends 8, a 4x11 sends 10).</li>
+        <li><b>Rest Day</b>: the days their shift does not work.</li>
+        <li><b>Schedule Start and End</b>: their shift times in Eastern time.</li>
+        <li><b>Only for this range</b>: unticked for a permanent schedule, ticked for a temporary one. <b>Part-Timer</b> stays unticked, and Zoho fills in Site and Account itself.</li>
+      </ol>
+      <p>Always preview first. Nothing is sent until you click Send to Zoho. Zoho approves the records straight away, under the Zoho account the app is connected with.</p>
+    </aside>`;
+  el("#zPreview").onclick = previewZoho;
+  el("#zSend").onclick = sendZoho;
+  el("#zSend").disabled = true;
+  document.querySelectorAll('input[name="zWho"]').forEach(r=>{
+    r.onchange = ()=>{ el("#zPickBox").hidden = !el("#zWhoSome").checked; zohoPreview = null; el("#zMsg").innerHTML = ""; el("#zSend").disabled = true; };
+  });
+  // A preview is for one schedule type and one pair of dates: changing them means previewing again.
+  for(const sel of ['input[name="zKind"]', "#zFrom", "#zTo"]) document.querySelectorAll(sel).forEach(x=>{
+    x.addEventListener("change", ()=>{ if(zohoPreview){ zohoPreview = null; el("#zMsg").innerHTML = `<div class="msg warn">Changed: preview again before sending.</div>`; el("#zSend").disabled = true; } });
+  });
+  loadZohoPicker();
+  try{
+    const s = await zohoApi({ action:"status" });
+    el("#zStatus").innerHTML = s.connected
+      ? (s.sendingOn ? `<div class="msg good">Zoho is connected. Sending is on.</div>` : `<div class="msg warn">Zoho is connected, but sending is turned off (ZOHO_SEND). Preview only.</div>`)
+      : `<div class="msg warn">Zoho is not connected yet, so this is preview only. Sending needs Zoho API access for the app.${s.localList ? " Names are matched against a local copy of Zoho's employee list." : " Without it, Zoho names cannot be matched either."}</div>`;
+    el("#zSend").dataset.on = s.sendingOn ? "1" : "";
+  }catch(err){ el("#zStatus").innerHTML = `<div class="msg err">${esc(err.message)}</div>`; }
+}
+// The LOB's agents with an assigned shift, as a checklist for "Only the agents I pick".
+async function loadZohoPicker(){
+  const list = el("#zPickList"), lob = currentLob;
+  const { data, error } = await sb.from("assignments").select("agent_id, agents(id,name,lob,excluded), shift_shells(*)");
+  if(!el("#zPickList")) return;
+  if(error){ list.innerHTML = `<div class="msg err">${esc(error.message)}</div>`; return; }
+  const people = (data||[]).filter(r=>r.agents && r.shift_shells && r.agents.lob === lob && !r.agents.excluded)
+    .sort((a,b)=>String(a.agents.name).localeCompare(String(b.agents.name)));
+  el("#zAllCount").textContent = `(${people.length} ${people.length===1?"person":"people"})`;
+  if(!people.length){ list.innerHTML = `Nobody in ${esc(lob)} has an assigned shift yet.`; return; }
+  list.classList.remove("muted");
+  list.innerHTML = people.map(r=>`
+    <label class="check pick-row" data-name="${esc(String(r.agents.name).toLowerCase())}" data-set="${esc(r.shift_shells.set_name || "")}">
+      <input type="checkbox" class="zohoPick" value="${r.agent_id}" />
+      <span><b>${esc(r.agents.name)}</b> <span class="muted">${esc(describeShell(r.shift_shells, false))}</span> ${setBadge(r.shift_shells.set_name)}</span>
+    </label>`).join("");
+  const update = ()=>{ el("#zPickCount").textContent = `${document.querySelectorAll(".zohoPick:checked").length} selected`; };
+  list.querySelectorAll(".zohoPick").forEach(c=>{ c.onchange = update; });
+  const shown = ()=> [...list.querySelectorAll(".pick-row")].filter(r=>!r.hidden).map(r=>r.querySelector("input"));
+  el("#zPickAll").onclick = ()=>{ shown().forEach(c=>{ c.checked = true; }); update(); };
+  el("#zPickNone").onclick = ()=>{ list.querySelectorAll(".zohoPick").forEach(c=>{ c.checked = false; }); update(); };
+  const sets = [...new Set(people.map(r=>r.shift_shells.set_name || ""))].sort();
+  el("#zPickSets").innerHTML = sets.length > 1 || sets[0] ? sets.map(n=>`<button class="small" type="button" data-zpick-set="${esc(n)}">Select only ${n ? esc(setLabel(n)) : "no set"} (${people.filter(r=>(r.shift_shells.set_name || "") === n).length})</button>`).join(" ") : "";
+  el("#zPickSets").querySelectorAll("button[data-zpick-set]").forEach(b=>{
+    b.onclick = ()=>{ list.querySelectorAll(".pick-row").forEach(r=>{ r.querySelector("input").checked = r.dataset.set === b.dataset.zpickSet; }); update(); };
+  });
+  el("#zPickFilter").oninput = e=>{
+    const q = e.target.value.trim().toLowerCase();
+    list.querySelectorAll(".pick-row").forEach(r=>{ r.hidden = !!q && !r.dataset.name.includes(q); });
+  };
+}
+async function previewZoho(){
+  const msg = el("#zMsg"), fromDate = el("#zFrom").value, toDate = el("#zTo").value;
+  if(!fromDate || !toDate){ msg.innerHTML = `<div class="msg err">Pick the From and To dates.</div>`; return; }
+  const picked = el("#zWhoSome").checked ? [...document.querySelectorAll(".zohoPick:checked")].map(c=>Number(c.value)) : null;
+  if(picked && !picked.length){ msg.innerHTML = `<div class="msg err">Tick at least one agent, or choose "Everyone in ${esc(currentLob)}".</div>`; return; }
+  el("#zPreview").disabled = true;
+  msg.innerHTML = `<div class="msg warn">Building the ${esc(currentLob)} records</div>`;
+  const onlyRange = el("#zKindRange").checked;
+  try{ zohoPreview = await zohoApi({ action:"preview", fromDate, toDate, onlyRange, agentIds: picked }); if(zohoPreview) zohoPreview.picked = picked; }
+  catch(err){ msg.innerHTML = `<div class="msg err">${esc(err.message)}</div>`; el("#zPreview").disabled = false; return; }
+  el("#zPreview").disabled = false;
+  if(zohoPreview.error){ msg.innerHTML = `<div class="msg warn">${esc(zohoPreview.error)}</div>`; return; }
+  renderZohoPreview();
+}
+function renderZohoPreview(){
+  const p = zohoPreview, msg = el("#zMsg"), rows = p.rows, names = new Set(p.employees);
+  const ready = rows.filter(r=>!r.problems.length), noName = rows.filter(r=>!r.zohoName), other = rows.filter(r=>r.zohoName && r.problems.length);
+  const tag = r => r.how === "saved" ? `<span class="pill ok">confirmed</span>`
+    : r.zohoName ? `<span class="pill warn" title="Suggested by name; check it">suggested</span>`
+    : r.how === "several" ? `<span class="pill warn">pick one</span>` : `<span class="pill err">not found</span>`;
+  const suggested = rows.filter(r=>r.zohoName && r.how !== "saved");
+  msg.innerHTML = `
+    ${p.picked ? `<div class="msg warn">Only the ${p.picked.length} agent${p.picked.length===1?"":"s"} you picked. Nobody else in ${esc(currentLob)} is sent.</div>` : ""}
+    <div class="msg ${ready.length === rows.length ? "good" : "warn"}">Preview only. ${rows.length} ${esc(currentLob)} agent${rows.length===1?"":"s"} with a shift:
+      <b>${ready.length}</b> ready${noName.length ? `, <b>${noName.length}</b> need a Zoho name` : ""}${other.length ? `, <b>${other.length}</b> with another problem` : ""}.</div>
+    ${!p.employees.length ? `<div class="msg warn">Zoho's employee list is not available, so names cannot be matched yet.</div>` : ""}
+    ${p.savedTable ? "" : `<div class="msg warn">Run supabase/zoho.sql in Supabase to remember confirmed Zoho names.</div>`}
+    ${suggested.length && p.savedTable ? `<div class="actions"><button class="small ghost" id="zSaveAll" type="button">Confirm all ${suggested.length} suggested names</button></div>` : ""}
+    <datalist id="zohoNames">${p.employees.map(n=>`<option value="${esc(n)}"></option>`).join("")}</datalist>
+    <table class="z-table"><thead><tr><th><input type="checkbox" id="zAll" checked aria-label="Send everyone ready" /></th><th>Agent</th><th>Zoho employee</th><th>Rest days</th><th>Shift (ET)</th><th>Paid hrs</th><th>Status</th></tr></thead><tbody>
+    ${rows.map(r=>`<tr data-agent="${r.agentId}">
+      <td><input type="checkbox" class="z-pick" value="${r.agentId}" ${r.problems.length ? "disabled" : "checked"} aria-label="Send ${esc(r.name)}" /></td>
+      <td><b>${esc(r.name)}</b> ${setBadge(r.shell.set_name)}</td>
+      <td><input class="z-name" list="zohoNames" value="${esc(r.zohoName || "")}" placeholder="Type to find them in Zoho" data-agent="${r.agentId}" aria-label="Zoho employee for ${esc(r.name)}" /> ${tag(r)}
+        ${!r.zohoName && r.candidates.length ? `<div class="z-cands">${r.candidates.map(c=>`<button class="small ghost" type="button" data-z-pick="${r.agentId}" data-name="${esc(c)}" title="${esc(JSON.stringify(c))}">${esc(c)}</button>`).join("")}</div>${new Set(r.candidates.map(c=>c.replace(/\s+/g," ").trim())).size < r.candidates.length ? `<div class="muted z-dup">Zoho has this name more than once (differing only by spaces). Ask whoever manages Zoho which record is current.</div>` : ""}` : ""}</td>
+      <td>${esc(r.record.Rest_Day.map(d=>SHORT_DAY[d]).join(", "))}</td>
+      <td>${esc(r.record.Schedule_Start.slice(0,5))}&ndash;${esc(r.record.Schedule_End.slice(0,5))}</td>
+      <td>${esc(r.record.WHPD)}</td>
+      <td>${r.problems.length ? `<span class="err-text">${esc(r.problems.join("; "))}</span>` : `<span class="pill ok">ready</span>`}</td></tr>`).join("")}
+    </tbody></table>
+    <p class="muted">Each record: From ${esc(fmtDate(p.fromDate))}, To ${esc(fmtDate(p.toDate))}, ${p.onlyRange ? "<b>Only for this range ticked</b> (temporary: their usual schedule applies again after To)" : "<b>permanent</b> (Only for this range unticked)"}, Part-Timer unticked.</p>`;
+  el("#zSend").disabled = !el("#zSend").dataset.on || !ready.length;
+  el("#zAll").onchange = e=>{ document.querySelectorAll(".z-pick:not(:disabled)").forEach(c=>{ c.checked = e.target.checked; }); };
+  const choose = async (agentId, name) => {
+    const r = rows.find(x=>x.agentId === agentId);
+    if(!names.has(name)){ msg.querySelector(`input.z-name[data-agent="${agentId}"]`)?.classList.add("bad"); return; }
+    if(p.savedTable){
+      const { error } = await sb.from("zoho_names").upsert({ agent_id: agentId, zoho_name: name, saved_at: new Date().toISOString(), saved_by: String(currentUser.email || "").toLowerCase() }, { onConflict:"agent_id" });
+      if(error){ alert(error.message); return; }
+    }
+    r.zohoName = name; r.how = p.savedTable ? "saved" : "picked"; r.record.Employee = [name];
+    r.problems = r.problems.filter(x=>!/no Zoho employee picked|saved Zoho name/.test(x));
+    renderZohoPreview();
+  };
+  msg.querySelectorAll("input.z-name").forEach(inp=>{ inp.onchange = ()=> choose(Number(inp.dataset.agent), inp.value.trim()); });
+  msg.querySelectorAll("button[data-z-pick]").forEach(b=>{ b.onclick = ()=> choose(Number(b.dataset.zPick), b.dataset.name); });
+  if(el("#zSaveAll")) el("#zSaveAll").onclick = async ()=>{
+    if(!confirm(`Confirm the ${suggested.length} suggested Zoho names? Check the list first: a wrong name would update the wrong person's schedule in Zoho.`)) return;
+    const { error } = await sb.from("zoho_names").upsert(suggested.map(r=>({ agent_id: r.agentId, zoho_name: r.zohoName, saved_at: new Date().toISOString(), saved_by: String(currentUser.email || "").toLowerCase() })), { onConflict:"agent_id" });
+    if(error){ alert(error.message); return; }
+    suggested.forEach(r=>{ r.how = "saved"; });
+    renderZohoPreview();
+  };
+}
+async function sendZoho(){
+  const p = zohoPreview;
+  if(!p) return;
+  const ids = [...document.querySelectorAll(".z-pick:checked")].map(c=>Number(c.value));
+  if(!ids.length){ alert("Tick at least one agent who is ready."); return; }
+  if(!confirm(`Send ${ids.length} ${p.onlyRange ? "temporary" : "permanent"} schedule${ids.length===1?"":"s"} to Zoho, From ${fmtDate(p.fromDate)} To ${fmtDate(p.toDate)}?${p.onlyRange ? "\n\nOnly for this range is ticked: their usual schedule applies again after To." : "\n\nOnly for this range is unticked: this becomes their schedule."}\n\nZoho approves these straight away.`)) return;
+  el("#zSend").disabled = true;
+  try{
+    const r = await zohoApi({ action:"send", fromDate: p.fromDate, toDate: p.toDate, onlyRange: !!p.onlyRange, agentIds: ids });
+    el("#zMsg").insertAdjacentHTML("afterbegin", r.error ? `<div class="msg err">${esc(r.error)}</div>`
+      : `<div class="msg ${r.failed.length ? "warn" : "good"}">Sent ${r.done.length} schedule${r.done.length===1?"":"s"} to Zoho.${r.failed.length ? ` ${r.failed.length} failed: ${r.failed.map(f=>`${esc(f.name)} (${esc(f.error)})`).join("; ")}` : ""}</div>`);
+  }catch(err){ el("#zMsg").insertAdjacentHTML("afterbegin", `<div class="msg err">${esc(err.message)}</div>`); }
+  el("#zSend").disabled = false;
+}
+
 // ---------------------------------------------------------------- AGENT
+// ---------------------------------------------------------------- COACH: TEAM OT
+// A coach an admin listed on the OT Contest page sees their own team's OT (total, by type, the running
+// total by day, each agent). The server sends only their team, with no rank or comparison with other
+// teams (lib/otContest.js coachView). A coach who also bids on shifts can switch to their bid.
+// A LOB's team lead (lib/teamLeadApi.js) sees every coach in the LOB with their agents, view only.
+// Someone who is a lead, a contest coach and/or a bidder gets a switch between their pages.
 async function renderAgent(){
+  const v = el("#view");
+  v.innerHTML = `<div class="panel-head"><span class="panel-num">..</span><h1><span>Loading</span></h1></div>`;
+  const ask = (report, action = "mine") => authedFetch("/api/workforce", { method:"POST", body: JSON.stringify({ report, action }) });
+  // The bid page still works if the contest or the lead page can't be read.
+  const [mine, lead, team] = await Promise.all([ask("otcontest").catch(()=>({ coach:false })), ask("lead").catch(()=>({ lead:false })),
+    ask("lead", "coach").catch(()=>({ coach:false }))]);
+  if(!mine.coach && !lead.lead && !team.coach) return renderAgentBid();
+  const { data: agent } = await sb.from("agents").select("id,excluded").eq("email", (currentUser.email||"").toLowerCase()).maybeSingle();
+  const canBid = !!agent && !agent.excluded;
+  const pages = [lead.lead && ["lead", "Team lead"], team.coach && ["team", "My team"], mine.coach && ["ot", "Team OT"], canBid && ["bid", "My shift bid"]].filter(Boolean);
+  const show = which => {
+    if(pages.length > 1){
+      el("#railLob").innerHTML = `<div class="coach-switch">${pages.map(([k, label])=>`<button type="button" class="${which === k ? "active" : ""}" data-v="${k}">${label}</button>`).join("")}</div>`;
+      el("#railLob").querySelectorAll("button").forEach(b => b.onclick = ()=> show(b.dataset.v));
+    }
+    if(which === "bid") return renderAgentBid();
+    el("#railNav").innerHTML = "";
+    if(which === "lead") return renderLeadPage(lead);
+    if(which === "team") return renderCoachTeamPage(team);
+    renderCoachOt(mine);
+  };
+  show(pages[0][0]);
+}
+
+// ---------------------------------------------------------------- TEAM LEAD
+const leadPageHtml = d => {
+  const pooled = (d.pool || []).length > 1, n = d.coaches.reduce((x, c)=>x + c.agents.length, 0) + d.unassigned.length;
+  const people = list => list.length ? `<table><thead><tr><th>Agent</th>${pooled ? "<th>LOB</th>" : ""}<th>Shift they work now</th></tr></thead><tbody>
+    ${list.map(a=>`<tr><td><b>${esc(a.name)}</b></td>${pooled ? `<td class="muted">${esc(a.lob)}</td>` : ""}<td>${a.shift ? esc(describeShell(a.shift, false)) : `<span class="muted">no shift yet</span>`}</td></tr>`).join("")}
+    </tbody></table>` : `<p class="muted">No agents in this coach's group yet.</p>`;
+  return `<div class="lead-grid">
+    <p class="muted span-12">${n} agent${n===1?"":"s"} and ${d.coaches.length} coach${d.coaches.length===1?"":"es"}${pooled ? ` across ${esc(d.pool.join(", "))}` : ""}. View only.</p>
+    ${d.coaches.map(c=>`<section class="card span-6 lead-coach">
+      <h2>${esc(c.name)} <span class="pill ok">${c.agents.length} agent${c.agents.length===1?"":"s"}</span></h2>
+      <p class="muted">Coach schedule: ${esc(describeShell(c.schedule, false))}</p>
+      ${people(c.agents)}</section>`).join("")}
+    ${d.unassigned.length ? `<section class="card span-12 lead-coach"><h2>No coach yet <span class="pill warn">${d.unassigned.length}</span></h2>
+      <p class="muted">These agents aren't in a coach's group yet. Your admin shares them out on the Coaches tab.</p>${people(d.unassigned)}</section>` : ""}
+    ${!d.coaches.length && !d.unassigned.length ? `<p class="muted span-12">No coaches or agents yet.</p>` : ""}
+  </div>`;
+};
+// A coach's own team: their schedule, and each agent in their group with the shift they work now.
+function renderCoachTeamPage(d){
+  el("#shell").style.setProperty("--tone", "var(--c-copper)");
+  const pooled = (d.pool || []).length > 1;
+  el("#view").innerHTML = `
+    <div class="panel-head"><span class="panel-num">01</span><h1><span>My team</span></h1>
+      <p>${esc(d.name)}'s ${esc(d.lob)} team${pooled ? ` (with ${esc(d.pool.filter(l=>l !== d.lob).join(" and "))})` : ""}: the agents in your coach group and the shift each works now.</p></div>
+    <div id="panel">
+      <div class="otc-bar"><span class="muted">Your coach schedule: <b>${esc(describeShell(d.schedule, false))}</b></span>
+        <button class="ghost small" id="teamReload" type="button">Refresh</button></div>
+      <section class="card span-12 lead-coach">
+        <h2>Your agents ${d.published ? `<span class="pill ok">${d.agents.length}</span>` : ""}</h2>
+        ${!d.published ? `<p class="muted">Your agents will show here once your admin publishes the ${esc(d.lob)} coach groups.</p>`
+          : d.agents.length ? `<table><thead><tr><th>Agent</th>${pooled ? "<th>LOB</th>" : ""}<th>Shift they work now</th></tr></thead><tbody>
+            ${d.agents.map(a=>`<tr><td><b>${esc(a.name)}</b></td>${pooled ? `<td class="muted">${esc(a.lob)}</td>` : ""}<td>${a.shift ? esc(describeShell(a.shift, false)) : `<span class="muted">no shift yet</span>`}</td></tr>`).join("")}
+            </tbody></table>` : `<p class="muted">No agents are in your coach group yet.</p>`}
+      </section>
+      <p class="muted coach-note">View only. Your admin makes and changes the coach groups.</p>
+    </div>`;
+  el("#teamReload").onclick = async ()=>{
+    el("#teamReload").disabled = true;
+    try{ const fresh = await authedFetch("/api/workforce", { method:"POST", body: JSON.stringify({ report:"lead", action:"coach" }) });
+      if(fresh.coach) renderCoachTeamPage(fresh); }
+    catch(err){ el("#teamReload").disabled = false; el(".otc-bar").insertAdjacentHTML("afterend", `<div class="msg err">${esc(err.message)}</div>`); }
+  };
+}
+function renderLeadPage(d){
+  el("#shell").style.setProperty("--tone", "var(--c-copper)");
+  el("#view").innerHTML = `
+    <div class="panel-head"><span class="panel-num">01</span><h1><span>Team lead</span></h1>
+      <p>${esc(d.lob)}${(d.pool || []).length > 1 ? ` with ${esc(d.pool.filter(l=>l !== d.lob).join(" and "))}` : ""}: every coach, their agents, and the shift each agent works now.</p></div>
+    <div id="panel">
+      <div class="otc-bar"><span class="muted">Updated ${esc(new Date().toLocaleTimeString([], { hour:"numeric", minute:"2-digit" }))}</span>
+        <button class="ghost small" id="leadReload" type="button">Refresh</button></div>
+      ${leadPageHtml(d)}
+    </div>`;
+  el("#leadReload").onclick = async ()=>{
+    el("#leadReload").disabled = true;
+    try{ const fresh = await authedFetch("/api/workforce", { method:"POST", body: JSON.stringify({ report:"lead", action:"mine" }) });
+      if(fresh.lead) renderLeadPage(fresh); }
+    catch(err){ el("#leadReload").disabled = false; el(".otc-bar").insertAdjacentHTML("afterend", `<div class="msg err">${esc(err.message)}</div>`); }
+  };
+}
+
+function renderCoachOt(d){
+  el("#shell").style.setProperty("--tone", "var(--c-amber)");
+  const c = d.contest, t = d.team, total = otcDaysBetween(c.start, c.end) + 1;
+  const peak = Math.max(...t.days.map(x => x.runningHours), 0.01);
+  el("#view").innerHTML = `
+    <div class="panel-head"><span class="panel-num">01</span><h1><span>Team OT</span></h1>
+      <p>${esc(t.name)}'s OT in the ${esc(c.name)}: Overtime, Extra Overtime and PTO Coverage logged in Assembled.</p></div>
+    <div id="panel">
+      <div class="otc-bar">
+        <div class="otc-period">${esc(c.name)} · <b>${esc(otcDay(c.start))} – ${esc(otcDay(c.end, { month:"short", day:"numeric", year:"numeric" }))}</b>${d.through
+          ? `<span class="otc-day">Day ${d.dates.length} of ${total} · counted through ${esc(otcDay(d.through, { weekday:"short", month:"short", day:"numeric" }))}</span>`
+          : `<span class="otc-day">Starts ${esc(otcDay(c.start, { weekday:"short", month:"short", day:"numeric" }))}</span>`}</div>
+        <span class="muted">Updated ${esc(new Date().toLocaleTimeString([], { hour:"numeric", minute:"2-digit" }))}</span>
+        <button class="ghost small" id="coReload" type="button">Refresh</button>
+      </div>
+      <section class="card coach-sum">
+        <div class="coach-total"><span>Team OT so far</span><b>${otcH(t.otHours)}</b><small>${t.participants} of ${t.headcount} agents have done OT</small></div>
+        <div class="coach-types">${d.types.map(x => `<div><span>${esc(x)}</span><b>${otcH(t.byType[x])}</b></div>`).join("")}</div>
+      </section>
+      <section class="card span-5">
+        <h2>Running OT</h2>
+        ${t.days.length ? `<table class="coach-days"><thead><tr><th>Day</th><th class="num">That day</th><th>Running total</th></tr></thead><tbody>
+          ${t.days.map(x => `<tr><td>${esc(otcDay(x.date, { weekday:"short", month:"short", day:"numeric" }))}</td><td class="num">${otcH(x.otHours)}</td>
+            <td><div class="coach-run"><i style="width:${Math.round(x.runningHours / peak * 100)}%"></i><b>${otcH(x.runningHours)}</b></div></td></tr>`).join("")}
+        </tbody></table>` : `<p class="muted">The contest hasn't started yet.</p>`}
+      </section>
+      <section class="card span-7">
+        <h2>Your agents</h2>
+        <table class="otc-agents"><thead><tr><th>Agent</th><th class="num">Overtime</th><th class="num">Extra OT</th><th class="num">PTO Cov.</th><th class="num">Total OT</th><th class="num">OT days</th></tr></thead>
+          <tbody>${t.agents.map(a => `<tr class="${a.otHours ? "" : "otc-none"}"><td>${esc(a.name)}</td>
+            <td class="num">${otcH(a.byType["Overtime"])}</td><td class="num">${otcH(a.byType["Extra Overtime"])}</td><td class="num">${otcH(a.byType["PTO Coverage"])}</td>
+            <td class="num"><b>${otcH(a.otHours)}</b></td><td class="num">${a.otDays}</td></tr>`).join("")}</tbody></table>
+      </section>
+      <p class="muted coach-note">Today's numbers are what's scheduled so far and can still change. A shift's OT counts on the day the shift starts. Hours are checked by Ops and the RTAs before the contest results are announced.</p>
+    </div>`;
+  el("#coReload").onclick = async ()=>{
+    el("#coReload").disabled = true;
+    try{ const fresh = await authedFetch("/api/workforce", { method:"POST", body: JSON.stringify({ report:"otcontest", action:"mine" }) });
+      if(fresh.coach) renderCoachOt(fresh); }
+    catch(err){ el("#coReload").disabled = false; el(".otc-bar").insertAdjacentHTML("afterend", `<div class="msg err">${esc(err.message)}</div>`); }
+  };
+}
+
+async function renderAgentBid(){
   const v = el("#view");
   v.innerHTML = `<div class="panel-head"><span class="panel-num">..</span><h1><span>Loading</span></h1></div>`;
 
@@ -3100,8 +5300,15 @@ async function loadAgentSwaps(){
   if(error){ box.innerHTML = `<p class="muted">Shift swaps are not available right now.</p>`; return; }
   if(!board){ el("#swapCard").hidden = true; return; }
   const { me, colleagues, requests } = board;
-  // Until an admin publishes this LOB's results, nobody's shift is shown (older databases send no "published").
-  if(board.published === false){
+  // Two shifts per person, the same one unless a new bid is running (supabase/new-bid.sql):
+  // "shift" is the assigned shift in the published results, which permanent trades work on;
+  // "current_shift" is the shift they work now, which rest-day swaps work on. Older databases
+  // send only "shift".
+  const cur = p => p.current_shift || p.shift;
+  const newBid = !!board.new_bid, myCur = cur(me);
+  // Until an admin publishes this LOB's results, nobody's shift is shown (older databases send no
+  // "published"), except during a new bid, when rest-day swaps carry on with the current shifts.
+  if(board.published === false && !(newBid && myCur)){
     box.classList.remove("muted");
     box.innerHTML = `<p class="muted">Your assigned shift will show here once your admin publishes the ${esc(me.lob)} results. Trades and day swaps open after that.</p>`;
     return;
@@ -3109,7 +5316,7 @@ async function loadAgentSwaps(){
   // The result goes at the top of the page too: the trades card is below all the picks.
   el("#yourShift")?.remove();
   if(me.shift) el("#view .panel-head")?.insertAdjacentHTML("beforeend",
-    `<div class="msg good your-shift" id="yourShift"><span>Your assigned shift</span><strong>${esc(describeShell(me.shift))}</strong>
+    `<div class="msg good your-shift" id="yourShift"><span>${newBid ? "Your new shift" : "Your assigned shift"}</span><strong>${esc(describeShell(me.shift))}</strong>
       <a href="#swapCard">Trade your shift or swap a rest day below</a></div>`);
   if(me.shift) sb.rpc("my_coach").then(({ data })=>{
     const banner = el("#yourShift");
@@ -3136,15 +5343,20 @@ async function loadAgentSwaps(){
   const tradesAsked = trades.filter(t=>!t.mine && t.status === "pending_partner");
   const tradeHistory = trades.filter(t=>!tradesAsked.includes(t));
   const tradeWaiting = trades.some(t=>["pending_partner","pending_admin"].includes(t.status));
+  // Trades pair assigned shifts; rest-day swaps pair the shifts people work now.
   const choices = me.shift ? colleagues.filter(c=>c.shift && c.shift.id !== me.shift.id) : [];
   const colleagueOptions = choices.map(c=>`<option value="${c.id}">${esc(c.name)}: ${esc(describeShell(c.shift))}</option>`).join("");
+  const swapChoices = myCur ? colleagues.filter(c=>cur(c) && cur(c).id !== myCur.id) : [];
+  const swapOptions = swapChoices.map(c=>`<option value="${c.id}">${esc(c.name)}: ${esc(describeShell(cur(c)))}</option>`).join("");
+  // Day swaps are approved once the shift they swap on is in Assembled.
+  const swapPushed = "current_pushed" in me ? !!me.current_pushed : pushed;
   const today = localToday();
   const showTrades = tradeBoard && me.shift;
 
   // Two kinds of request, kept visibly apart so nobody mixes them up:
   // a shift trade changes your regular shift for good; a rest-day swap changes one week only.
   const showTradeKind = showTrades || tradesAsked.length || tradeHistory.length;
-  const showSwapKind = me.shift || askedOfMe.length || history.length;
+  const showSwapKind = myCur || askedOfMe.length || history.length;
   const kindHead = (title, badge, blurb) => `
     <div class="kind-head"><h3>${title}</h3><span class="kind-badge">${badge}</span></div>
     <p class="kind-blurb">${blurb}</p>`;
@@ -3155,7 +5367,10 @@ async function loadAgentSwaps(){
   const weekOf = d => addDays(d, -((new Date(`${d}T00:00:00Z`).getUTCDay() + 6) % 7));
 
   box.innerHTML = `
-    <p>${me.shift ? `Your regular shift: <b>${esc(describeShell(me.shift))}</b>` : "You can trade or swap once you have an assigned shift."}</p>
+    ${newBid && myCur ? `<p>Your current shift: <b>${esc(describeShell(myCur))}</b>${me.shift && me.shift.id !== myCur.id
+        ? `<br>Your new shift from the new bid: <b>${esc(describeShell(me.shift))}</b>. You keep your current shift until the new schedule starts.` : ""}</p>
+      <p class="muted">A new shift bid is running. Rest-day swaps use your current shift${me.shift ? "; permanent trades are for your new shift" : ""}.</p>`
+    : `<p>${me.shift ? `Your regular shift: <b>${esc(describeShell(me.shift))}</b>` : "You can trade or swap once you have an assigned shift."}</p>`}
     ${showTradeKind && showSwapKind ? `<div class="kind-guide">
       <a href="#kindTrade" class="kind-trade"><b>Want a different shift for good?</b>Permanent shift trade</a>
       <a href="#kindSwap" class="kind-swap"><b>Need a different day off in one week?</b>Rest-day swap</a>
@@ -3210,11 +5425,11 @@ async function loadAgentSwaps(){
             <span class="move"><button class="small" data-accept="${r.id}">Accept swap</button>
               <button class="small ghost" data-decline="${r.id}">Decline</button></span>
           </div>`).join("")}</div>` : ""}
-      ${me.shift ? `
-        <p class="muted" style="margin:12px 0 8px">On the day you take, you start at their usual start time and work your own usual hours (for example 9 hours if you are on a 5x9), so your hours stay the same.${!pushed ? " You can ask now; your admin approves once the new schedule is in Assembled." : ""}</p>
-        ${choices.length ? `
+      ${myCur ? `
+        <p class="muted" style="margin:12px 0 8px">On the day you take, you start at their usual start time and work your own usual hours (for example 9 hours if you are on a 5x9), so your hours stay the same.${!swapPushed ? " You can ask now; your admin approves once the new schedule is in Assembled." : ""}</p>
+        ${swapChoices.length ? `
           <label for="swWith">Swap with someone in ${esc(me.lob)}</label>
-          <select id="swWith">${colleagueOptions}</select>
+          <select id="swWith">${swapOptions}</select>
           <label for="swWeek">Week</label>
           <select id="swWeek">${swapWeeks().map(m=>`<option value="${m}">Week of ${esc(fmtDate(m))}</option>`).join("")}</select>
           <div class="row">
@@ -3280,10 +5495,10 @@ async function loadAgentSwaps(){
   // Rest-day swap: only offer days that work. Give = I work and they are off; take = I am off
   // and they work; both in the chosen week and not in the past.
   const fillSwapDays = ()=>{
-    const with_ = el("#swWith"), other = choices.find(c=>String(c.id) === with_.value);
+    const with_ = el("#swWith"), other = swapChoices.find(c=>String(c.id) === with_.value);
     const week = Array.from({ length:7 }, (_, i)=> addDays(el("#swWeek").value, i)).filter(d=>d >= today);
-    const give = week.filter(d=>shellOnDay(me.shift, d) && !shellOnDay(other.shift, d));
-    const take = week.filter(d=>!shellOnDay(me.shift, d) && shellOnDay(other.shift, d));
+    const give = week.filter(d=>shellOnDay(myCur, d) && !shellOnDay(cur(other), d));
+    const take = week.filter(d=>!shellOnDay(myCur, d) && shellOnDay(cur(other), d));
     const opts = list => list.map(d=>`<option value="${d}">${esc(fmtDate(d))}</option>`).join("");
     el("#swGive").innerHTML = opts(give); el("#swTake").innerHTML = opts(take);
     const ok = give.length && take.length;
@@ -3655,8 +5870,18 @@ async function loadAdminSwaps(){
         cancelled:"Cancelled by requester", rejected:"Rejected" })[r.status] || r.status)}</td>
       <td>${r.decided_at ? `${esc(new Date(r.decided_at).toLocaleDateString("en-US", { timeZone:APP_TZ }))}<div class="muted">${esc(r.decided_by || "")}</div>` : ""}</td>
       <td>${esc(r.admin_note || r.note || "")}${r.result && r.result.moved != null ? `<div class="muted">${r.result.moved} events moved in Assembled</div>`
-        : r.result && r.result.added != null ? `<div class="muted">${r.result.added} Shift Swap and break events added in Assembled</div>` : ""}</td></tr>`).join("")}
+        : r.result && r.result.added != null ? `<div class="muted">${r.result.added} Shift Swap and break events added in Assembled</div>` : ""}${swapZohoStatus(r)}</td></tr>`).join("")}
     </tbody></table>` : "No other swaps yet.";
+  otherBox.querySelectorAll("button[data-zoho-send]").forEach(b=>{
+    b.onclick = async ()=>{
+      if(!confirm("Send this swap to Zoho? Each agent gets a rest day and a work day for just those two dates (Only for this range).")) return;
+      const box = b.closest("td").querySelector(".swZohoMsg");
+      b.disabled = true; box.innerHTML = `<div class="msg warn">Sending to Zoho</div>`;
+      const { ok, body } = await swapApi({ action:"zoho", id: Number(b.dataset.zohoSend) });
+      if(!ok){ b.disabled = false; box.innerHTML = `<div class="msg err">${esc(body.error)}</div>`; return; }
+      await loadAdminSwaps();
+    };
+  });
 
   pendingBox.querySelectorAll(".swap-review").forEach(card=>{
     const id = Number(card.dataset.id), msg = card.querySelector(".swMsg"), out = card.querySelector(".swPreview");
@@ -3688,9 +5913,12 @@ async function loadAdminSwaps(){
       busy(false);
       if(!ok){ msg.innerHTML = `<div class="msg err">${esc(body.error)}${(body.issues||[]).length ? "<br>" + body.issues.map(esc).join("<br>") : ""}</div>`; return; }
       await loadAdminSwaps();
+      const zr = body.zoho && body.zoho.result;
       el("#swPending").insertAdjacentHTML("afterbegin", `<div class="msg good">Approved. ${body.restDay
         ? `Both agents' days are updated in Assembled: ${esc(fmtDate(body.giveDate))} and ${esc(fmtDate(body.takeDate))}, as Shift Swap.`
-        : `Both agents' ${esc(fmtDate(body.date))} is updated in Assembled as Shift Swap.`}</div>`);
+        : `Both agents' ${esc(fmtDate(body.date))} is updated in Assembled as Shift Swap.`}${zr && zr.every(x=>x.ok) ? " Zoho is updated for both." : ""}</div>
+        ${zr && zr.some(x=>!x.ok) ? `<div class="msg warn">Zoho was not updated for ${zr.filter(x=>!x.ok).map(x=>`${esc(x.name)} (${esc(x.error)})`).join("; ")}. Update their schedule in Zoho by hand.</div>` : ""}
+        ${body.restDay && !zr ? `<div class="msg warn">Zoho was not updated${body.zoho && body.zoho.off ? `: ${esc(body.zoho.off)}` : body.zoho && body.zoho.error ? `: ${esc(body.zoho.error)}` : body.zoho && !body.zoho.sendingOn ? ": sending to Zoho is off" : ""}. Update both schedules in Zoho by hand.</div>` : ""}`);
     };
     card.querySelector('[data-act="reject"]').onclick = async ()=>{
       if(!confirm("Reject this swap? Nothing changes in Assembled.")) return;
@@ -3717,7 +5945,29 @@ function renderSwapPreview(p){
     ${[[p.requester, p.a], [p.partner, p.b]].map(([who, side])=>`<tr><td><b>${esc(who.name)}</b></td>
       <td>${p.restDay ? `<div class="muted">${label(side, "removed")}</div>` : ""}${day(side.removed)}${hours(side.removed)}</td>
       <td>${p.restDay ? `<div class="muted">${label(side, "added")}</div>` : ""}${day(side.added)}${hours(side.added)}</td></tr>`).join("")}
-    </tbody></table><p class="muted">Times are in ET.${p.restDay ? " On the day they pick up, each starts at the partner's usual start time and works their own length, breaks and lunch." : ""}</p>`;
+    </tbody></table><p class="muted">Times are in ET.${p.restDay ? " On the day they pick up, each starts at the partner's usual start time and works their own length, breaks and lunch." : ""}</p>${swapZohoNote(p.zoho)}`;
+}
+// What approving will do in Zoho (rest-day swaps): who gets their two one-day records, or why not.
+// Zoho status for an approved rest-day swap in the list, with a Send to Zoho button when it isn't done.
+function swapZohoStatus(r){
+  if(r.status !== "approved" || !r.give_date || !r.result) return "";
+  // Only swaps where sending to Zoho was tried (older swaps were approved before the Zoho link).
+  const z = Array.isArray(r.result.zoho) ? r.result.zoho : [];
+  if(!z.length) return "";
+  const failed = z.filter(x=>!x.ok);
+  if(!failed.length) return `<div class="muted">Zoho updated for ${z.map(x=>esc(x.zohoName || x.name)).join(" and ")}</div>`;
+  // Errors saved before Zoho's messages were tidied are raw JSON; show just the form's message.
+  const tidy = e => { const m = [...String(e || "").matchAll(/alert_message\\?":\[\\?"([^"\\]+)/g)].map(x=>x[1]); return m.length ? `Zoho: ${[...new Set(m)].join("; ")}` : String(e || ""); };
+  return `<div class="msg warn" style="margin-top:6px">Zoho was not updated for ${failed.map(x=>`${esc(x.name)} (${esc(tidy(x.error))})`).join("; ")}.
+    <button class="small" type="button" data-zoho-send="${r.id}">Send to Zoho</button></div><div class="swZohoMsg"></div>`;
+}
+function swapZohoNote(z){
+  if(!z) return "";
+  if(z.off) return `<p class="muted">Zoho: not updated. ${esc(z.off)}</p>`;
+  if(z.error) return `<div class="msg warn">Zoho could not be checked (${esc(z.error)}). Approving still updates Assembled; update Zoho by hand.</div>`;
+  if(!z.sendingOn) return `<p class="muted">Zoho: sending is turned off, so only Assembled is updated.</p>`;
+  const ok = z.people.filter(x=>!x.problems.length), bad = z.people.filter(x=>x.problems.length);
+  return `<div class="msg ${bad.length ? "warn" : "good"}">Zoho: approving also updates ${ok.length ? ok.map(x=>`<b>${esc(x.zohoName)}</b>`).join(" and ") : "nobody"}, with a rest day and a work day for just those two dates (Only for this range).${bad.length ? ` Not ${bad.map(x=>`${esc(x.name)} (${esc(x.problems.join("; "))})`).join("; ")}: update them in Zoho by hand.` : ""}</div>`;
 }
 
 boot();

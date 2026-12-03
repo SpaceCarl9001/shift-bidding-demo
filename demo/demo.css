@@ -28,3 +28,5 @@
 #demoDock footer a{color:var(--d-ink);font-weight:600}
 .msg.demo-login{margin-top:12px}
 @media (max-width:640px){#demoDock{right:12px;bottom:12px}}
+/* The demo has one look, so the app's colour switch (account menu) is hidden. */
+#themeBtn{display:none}

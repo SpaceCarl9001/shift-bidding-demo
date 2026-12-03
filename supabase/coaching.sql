@@ -143,8 +143,7 @@ begin
     select jsonb_agg(jsonb_build_object('name', a.name, 'shift', (to_jsonb(s) - 'set_name' - 'seats' - 'id' - 'lob')) order by a.name)
     from coach_assignments x
     join agents a on a.id = x.agent_id and not a.excluded and a.lob = v_coach.lob
-    left join assignments asg on asg.agent_id = a.id
-    left join shift_shells s on s.id = asg.shift_id
+    left join shift_shells s on s.id = current_shift_id(a.id)   -- the shift they work now (new-bid.sql)
     where x.coach_id = v_coach.id), '[]'::jsonb));
 end $$;
 

@@ -1,4 +1,4 @@
--- All-or-nothing saves for the shift bidding app.
+-- All-or-nothing saves for Shift Manager (the shift bidding app).
 -- Run once after rls-policies.sql: Supabase Dashboard > SQL Editor > New query > paste this whole file > Run.
 -- Safe to re-run.
 --
@@ -107,14 +107,14 @@ begin
   end if;
   if exists (
     select 1 from jsonb_array_elements(coalesce(p_bids, '[]'::jsonb)) b
-    where not exists (select 1 from shift_shells s where s.id = (b ->> 'shift_id')::bigint and s.lob = v_lob)
+    where not exists (select 1 from shift_shells s where s.id = (b ->> 'shift_id')::bigint and s.lob = v_lob and s.archived_at is null)
   ) then
     raise exception 'You can only rank shifts in your own LOB.';
   end if;
 
   select coalesce(bool_or(require_full_ranking), false) into v_required from bid_windows where lob = v_lob;
   if v_required then
-    select count(*) into v_total from shift_shells where lob = v_lob;
+    select count(*) into v_total from shift_shells where lob = v_lob and archived_at is null;
     v_needed := least(c_max_picks, v_total);
     if v_count <> v_needed or (v_count > 0 and (v_min <> 1 or v_max <> v_count)) then
       raise exception 'Pick and rank % shifts before saving: % picked.', v_needed, v_count;

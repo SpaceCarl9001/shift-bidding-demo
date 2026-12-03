@@ -120,6 +120,25 @@ const check = (label, ok, detail) => { if (!ok) fails++; console.log(`${ok ? "PA
     if (trade?.[0]) await svc("DELETE", `shift_trades?id=eq.${trade[0].id}`);
     r = await move(boss, a2.id, s1.id); check("move: refused for a removed agent", !r.ok && /not part of the shift bid/.test(r.data.message), r.data);
 
+    // ---- after auto assign: taking an agent's shift away (unassign_shift)
+    // Now: a1 on s2 (manual), a3 on s1 (manual).
+    if ((await boss("POST", "rpc/unassign_shift", { p_agent_id: -1 })).status === 404) throw new Error("unassign_shift is missing: run the updated supabase/manual-assignments.sql first");
+    const unassign = (who, agentId, ok) => who("POST", "rpc/unassign_shift", { p_agent_id: agentId, ...(ok ? { p_pushed_ok: true } : {}) });
+    r = await unassign(admin, a1.id); check("unassign: an admin without Manual assignment cannot", !r.ok && /permission/.test(r.data.message) && (await onShell(a1.id)) === s2.id, r.data);
+    r = await unassign(agent, a1.id); check("unassign: an agent cannot", !r.ok && (await onShell(a1.id)) === s2.id, r.data);
+    const trade2 = (await svc("POST", "shift_trades", { lob: LOB, requester_id: a3.id, partner_id: a1.id, requester_shift_id: s1.id, partner_shift_id: s2.id, status: "pending_partner" })).data;
+    r = await unassign(boss, a1.id); check("unassign: refused while they have a trade waiting", !r.ok && /trade or day swap waiting/.test(r.data.message) && (await onShell(a1.id)) === s2.id, r.data);
+    if (trade2?.[0]) await svc("DELETE", `shift_trades?id=eq.${trade2[0].id}`);
+    await svc("PATCH", `assignments?agent_id=eq.${a1.id}`, { pushed_at: new Date().toISOString() });
+    r = await unassign(boss, a1.id); check("unassign: once in Assembled, refused unless the admin confirms they deleted it there", !r.ok && /already in Assembled/.test(r.data.message) && (await onShell(a1.id)) === s2.id, r.data);
+    r = await unassign(boss, a1.id, true);
+    const a1After = (await svc("GET", `manual_assignments?select=agent_id&agent_id=eq.${a1.id}`)).data || [];
+    check("unassign: their shift and manual assignment are gone", r.ok && (await onShell(a1.id)) === undefined && a1After.length === 0, { r: r.data, a1After });
+    check("unassign: nobody else changes", (await onShell(a3.id)) === s1.id);
+    r = await unassign(boss, a1.id); check("unassign: refused when they have no shift", !r.ok && /no shift to unassign/.test(r.data.message), r.data);
+    r = await move(boss, a3.id, s2.id); check("unassign: their seat opened up for someone else", r.ok && (await onShell(a3.id)) === s2.id, r.data);
+    r = await seat(boss, a1.id, s1.id); check("unassign: and they can be given an open seat again", r.ok && (await onShell(a1.id)) === s1.id, r.data);
+
     await svc("PATCH", `admins?email=eq.${encodeURIComponent(emails.boss)}`, { permissions: [] });
     r = await boss("DELETE", `manual_assignments?agent_id=eq.${a1.id}`); check("once taken off the list, they cannot change anything", r.ok && r.data.length === 0, r);
   } catch (err) {

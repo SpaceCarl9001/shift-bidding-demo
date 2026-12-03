@@ -95,7 +95,8 @@ const check = (label, ok, detail) => { if (!ok) fails++; console.log(`${ok ? "PA
     await svc("PATCH", `coaches?id=eq.${ck.id}`, { agent_id: coachPerson.id });
     let ma = await myAgents();
     check("coach groups published: the coach sees their own agents only (A1, not A2)", ma && ma.published === true && JSON.stringify(ma.agents.map(x => x.name)) === '["Coach A1"]', ma);
-    check("each agent shows name and shift only", ma && ma.agents.every(x => Object.keys(x).sort().join() === "name,shift"), ma);
+    // "lob" since supabase/coach-pools.sql: a coach's agents can come from the LOBs coached with theirs.
+    check("each agent shows name, LOB and shift only", ma && ma.agents.every(x => Object.keys(x).sort().join() === "lob,name,shift"), ma);
     await E("PATCH", `coach_lob_settings?lob=eq.${LOB}`, { coaches_published_at: null });
     ma = await myAgents(); check("coach groups unpublished: the list is hidden", ma && ma.published === false && ma.agents.length === 0, ma);
     r = await A("POST", "rpc/my_coach_agents", {}); check("a regular agent gets nothing", r.ok && r.data === null, r.data);

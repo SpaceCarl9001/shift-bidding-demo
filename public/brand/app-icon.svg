@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Shift Manager">
+  <title>Shift Manager</title>
+  <!-- Shift Manager app icon: a 3x3 week board on the app's ink tile, for small sizes. -->
+  <rect width="64" height="64" rx="14" fill="#1d1a31"/>
+  <g fill="#ffffff" fill-opacity=".2">
+    <rect x="9" y="9" width="13" height="13" rx="3"/>
+    <rect x="25.5" y="9" width="13" height="13" rx="3"/>
+    <rect x="9" y="25.5" width="13" height="13" rx="3"/>
+    <rect x="42" y="25.5" width="13" height="13" rx="3"/>
+    <rect x="25.5" y="42" width="13" height="13" rx="3"/>
+    <rect x="42" y="42" width="13" height="13" rx="3"/>
+  </g>
+  <rect x="42" y="9" width="13" height="13" rx="3.5" fill="#e0533a"/>
+  <rect x="25.5" y="25.5" width="13" height="13" rx="3.5" fill="#e39b12"/>
+  <rect x="9" y="42" width="13" height="13" rx="3.5" fill="#0e9483"/>
+</svg>

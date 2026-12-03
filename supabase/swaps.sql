@@ -14,7 +14,8 @@
 -- are the ones with a window: swap_windows rows of kind 'trade'.
 --
 -- Agents see shifts, and can ask for or accept trades and day swaps, only once an admin publishes
--- their LOB's auto assign results (published_results, Results tab).
+-- their LOB's auto assign results (published_results, Results tab). During a new bid (new-bid.sql) rest-day
+-- swaps carry on with the shifts agents work now, before the new results are published.
 --
 -- Agents never read or write swap_requests directly: they use the security definer functions
 -- below, which only ever show or change swaps they are part of. Admins manage the table.
@@ -164,36 +165,56 @@ $$;
 -- Everything an agent's swap screen needs: their own shift, colleagues in their LOB who have a
 -- shift (name and shift only, without admin-only set names), and the swaps they are part of. Null for removed or unlinked logins.
 -- Before their LOB's results are published: no shifts and no swaps, only "published": false.
+-- Each person has two shifts, the same one unless a new bid is running (new-bid.sql):
+--   shift          their assigned shift in the current results (only once published), which
+--                  permanent trades work on;
+--   current_shift  the shift they work now (current_shift_id), which rest-day swaps work on.
+-- During a new bid, before its results are published, the current shifts and the swaps still show
+-- ("published": false, "new_bid": true), so rest-day swaps carry on.
 create or replace function public.swap_board() returns jsonb
 language plpgsql stable security definer set search_path = public as $$
 declare
   v_me agents%rowtype;
+  v_published boolean;
+  v_new_bid boolean;
 begin
   select * into v_me from agents where email = lower(auth.jwt() ->> 'email') limit 1;
   if v_me.id is null or v_me.excluded then
     return null;
   end if;
-  if not lob_published(v_me.lob) then
+  v_published := lob_published(v_me.lob);
+  v_new_bid := lob_in_new_bid(v_me.lob);
+  if not v_published and not v_new_bid then
     return jsonb_build_object('published', false,
       'me', jsonb_build_object('id', v_me.id, 'name', v_me.name, 'lob', v_me.lob, 'shift', null),
       'colleagues', '[]'::jsonb, 'requests', '[]'::jsonb);
   end if;
 
   return jsonb_build_object(
-    'published', true,
+    'published', v_published,
+    'new_bid', v_new_bid,
     'window', (select jsonb_build_object('opens_at', w.opens_at, 'closes_at', w.closes_at,
                  'open', now() >= w.opens_at and now() <= w.closes_at)
                from swap_windows w where w.lob = v_me.lob and w.kind = 'swap'),
     'me', jsonb_build_object(
       'id', v_me.id, 'name', v_me.name, 'lob', v_me.lob,
-      'shift', (select (to_jsonb(s) - 'set_name') from assignments x join shift_shells s on s.id = x.shift_id
-                where x.agent_id = v_me.id limit 1)),
+      'shift', case when v_published then
+                 (select (to_jsonb(s) - 'set_name') from assignments x join shift_shells s on s.id = x.shift_id
+                   where x.agent_id = v_me.id order by x.id limit 1) end,
+      'current_shift', (select (to_jsonb(s) - 'set_name') from shift_shells s where s.id = current_shift_id(v_me.id)),
+      'current_pushed', current_shift_pushed(v_me.id)),
     'colleagues', coalesce((
-      select jsonb_agg(jsonb_build_object('id', a.id, 'name', a.name, 'shift', (to_jsonb(s) - 'set_name')) order by a.name)
-      from agents a
-      join assignments x on x.agent_id = a.id
-      join shift_shells s on s.id = x.shift_id
-      where a.lob = v_me.lob and not a.excluded and a.id <> v_me.id), '[]'::jsonb),
+      select jsonb_agg(c.entry order by c.name)
+      from (
+        select a.name, jsonb_build_object('id', a.id, 'name', a.name,
+                 'shift', case when v_published then
+                            (select (to_jsonb(s) - 'set_name') from assignments x join shift_shells s on s.id = x.shift_id
+                              where x.agent_id = a.id order by x.id limit 1) end,
+                 'current_shift', (select (to_jsonb(s) - 'set_name') from shift_shells s where s.id = current_shift_id(a.id))) as entry
+        from agents a
+        where a.lob = v_me.lob and not a.excluded and a.id <> v_me.id
+      ) c
+      where c.entry -> 'shift' <> 'null'::jsonb or c.entry -> 'current_shift' <> 'null'::jsonb), '[]'::jsonb),
     'requests', coalesce((
       select jsonb_agg(jsonb_build_object(
         'id', r.id, 'status', r.status, 'start_date', r.start_date, 'end_date', r.end_date,
@@ -238,7 +259,7 @@ begin
   select * into v_me from agents where email = lower(auth.jwt() ->> 'email') limit 1;
   if v_me.id is null then raise exception 'Your login is not linked to an agent record.'; end if;
   if v_me.excluded then raise exception 'You are not part of this shift bid.'; end if;
-  if not lob_published(v_me.lob) then raise exception 'The % results are not published yet.', v_me.lob; end if;
+  if not day_swaps_live(v_me.lob) then raise exception 'The % results are not published yet.', v_me.lob; end if;
 
   select * into v_partner from agents where id = p_partner_id;
   if v_partner.id = v_me.id then raise exception 'You cannot swap with yourself.'; end if;
@@ -246,8 +267,9 @@ begin
     raise exception 'You can only swap with someone in your own LOB.';
   end if;
 
-  select shift_id into v_my_shift from assignments where agent_id = v_me.id limit 1;
-  select shift_id into v_partner_shift from assignments where agent_id = v_partner.id limit 1;
+  -- The shifts they work now: during a new bid, the ones kept from before it (new-bid.sql).
+  v_my_shift := current_shift_id(v_me.id);
+  v_partner_shift := current_shift_id(v_partner.id);
   if v_my_shift is null then raise exception 'You do not have an assigned shift to swap yet.'; end if;
   if v_partner_shift is null then raise exception '% does not have an assigned shift yet.', v_partner.name; end if;
   if v_my_shift = v_partner_shift then raise exception 'You and % have the same shift, so there is nothing to swap.', v_partner.name; end if;
@@ -298,7 +320,7 @@ declare
   v_me bigint;
 begin
   select id into v_me from agents where email = lower(auth.jwt() ->> 'email') and not excluded limit 1;
-  if p_accept and not lob_published(my_lob()) then raise exception 'Your results are not published yet.'; end if;
+  if p_accept and not day_swaps_live(my_lob()) then raise exception 'Your results are not published yet.'; end if;
   update swap_requests
      set status = case when p_accept then 'pending_admin' else 'declined' end,
          partner_responded_at = now()

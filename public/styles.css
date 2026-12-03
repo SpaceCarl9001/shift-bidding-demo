@@ -1,4 +1,4 @@
-/* Shift Bidding: a paper scheduling board. Each admin section sets --tone on .shell. */
+/* Shift Manager: a paper scheduling board. Each admin section sets --tone on .shell. */
 :root{
   --paper:#f3ede2; --paper-2:#e9e0cf; --card:#fffdf8; --ink:#1d1a31; --ink-soft:#3a3450;
   --muted:#6e6879; --line:#e6ddcc; --line-strong:#cfc2ab; --on-ink:#f1ecff;
@@ -26,8 +26,7 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);opa
       border-right:6px solid var(--tone);border-top-right-radius:38px}
 .brand{display:flex;align-items:center;gap:14px;padding-right:20px;
        font-family:var(--serif);font-size:22px;font-weight:600;line-height:1.02;letter-spacing:-.01em}
-.brand-mark{flex:none;width:28px;height:28px;margin:0 12px 12px 0;border-radius:8px 2px 8px 2px;
-            background:var(--c-coral);box-shadow:6px 6px 0 var(--c-amber), 12px 12px 0 var(--c-teal)}
+.brand-mark{flex:none;width:40px;height:40px;margin:0 2px 0 -2px}
 
 .tabs{display:flex;flex-direction:column;gap:4px}
 .tabs button{all:unset;box-sizing:border-box;position:relative;display:flex;align-items:center;gap:12px;
@@ -59,6 +58,25 @@ body::before{content:"";position:fixed;inset:0;background-image:var(--grain);opa
 .role-tag{align-self:flex-start;padding:2px 9px;border-radius:3px 9px 3px 9px;background:var(--tone);color:#fff;
           font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase}
 .rail-actions{display:flex;gap:6px;flex-wrap:wrap}
+/* Footer account menu: one button (role + email) opens the admin reports, colours, password and sign out above it */
+.rail-foot{position:relative}
+.acct{all:unset;box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:7px 8px;width:100%;padding:9px 10px;cursor:pointer;
+      border:1.5px solid rgba(255,255,255,.18);border-radius:4px 12px 4px 12px;color:var(--on-ink)}
+.acct:hover,.acct[aria-expanded="true"]{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.32)}
+.acct:focus-visible{outline:2px solid var(--tone);outline-offset:2px}
+.acct-id{display:contents}
+.acct .role-tag{grid-area:1 / 1;justify-self:start}
+.acct-caret{grid-area:1 / 2;width:16px;height:16px;opacity:.85;transition:transform .15s}
+.acct .who{grid-column:1 / -1;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.acct[aria-expanded="true"] .acct-caret{transform:rotate(180deg)}
+.acct-menu{display:none;position:absolute;left:0;right:20px;bottom:calc(100% + 8px);z-index:60;flex-direction:column;flex-wrap:nowrap;gap:2px;
+           padding:6px;background-color:var(--ink);border:1.5px solid rgba(255,255,255,.2);border-radius:6px 14px 6px 14px;
+           box-shadow:0 14px 34px rgba(0,0,0,.38)}
+.acct-menu.open{display:flex}
+.rail .acct-menu button.ghost{width:100%;padding:8px 10px;border:0;border-radius:6px;text-align:left;font-size:13px;font-weight:500;box-shadow:none}
+.rail .acct-menu button.ghost.active{background:var(--paper);color:var(--ink);font-weight:600}
+.acct-sep{margin:4px 6px;border:0;border-top:1px solid rgba(255,255,255,.16)}
+.acct-sep:first-child{display:none}
 .rail button.ghost{background:transparent;color:var(--on-ink);border-color:rgba(255,255,255,.24);box-shadow:none}
 .rail button.ghost:hover{background:rgba(255,255,255,.08)}
 
@@ -278,6 +296,13 @@ tr.manual-row > td{background:color-mix(in srgb, var(--c-cobalt) 6%, var(--card)
        border-radius:4px 22px 4px 22px;box-shadow:10px 10px 0 var(--tone)}
 .modal h2{margin:0 0 6px;font-family:var(--serif);font-size:22px;font-weight:600}
 
+/* Shorter desktop screens: tighten the sidebar so its footer (Change password, Sign out) still fits */
+@media (min-width:861px) and (max-height:980px){
+  .rail{gap:14px;padding-top:18px;padding-bottom:16px}
+  .tabs{gap:2px}
+  .tabs button{padding-top:5px;padding-bottom:5px}
+}
+
 /* ------------------------------------------------------------ narrow screens */
 @media (max-width:860px){
   .shell{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr}
@@ -286,6 +311,8 @@ tr.manual-row > td{background:color-mix(in srgb, var(--c-cobalt) 6%, var(--card)
   .tabs button{margin:0;border-radius:12px;white-space:nowrap}
   .rail-lob,.rail-switch{margin-right:0}
   .rail-foot{flex-direction:row;flex-wrap:wrap;align-items:center;margin-top:0;padding-right:0}
+  .acct{width:auto}
+  .acct-menu{right:auto;bottom:auto;top:calc(100% + 8px);min-width:220px}
   main{padding:28px 16px 48px}
   #panel > [class*="span-"],#panel > .start-3{grid-column:1 / -1}
   #panel > .drop{margin-top:0}
@@ -351,6 +378,65 @@ td .over{color:var(--danger);font-weight:700}
 .fill.fill-part{background:var(--warn-bg);color:var(--warn)}
 .fill.fill-empty{background:var(--danger-bg);color:var(--danger)}
 tr.who-row > td{background:color-mix(in srgb, var(--tone) 6%, var(--card))}
+/* ------------------------------------------------------------ OT Contest (BFCM Team OT leaderboard) */
+.otc-bar{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px}
+.otc-period{margin-right:auto;font-family:var(--serif);font-size:18px}
+.otc-day{display:block;margin-top:2px;font-family:var(--sans);font-size:13px;color:var(--muted)}
+.otc-body{display:grid;gap:30px}
+.otc-head{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 14px;margin-bottom:12px}
+.otc-head h2{margin:0}
+.otc-prize{padding:2px 10px;border-radius:3px 10px 3px 10px;font-size:12px;font-weight:700;
+           background:color-mix(in srgb, var(--tone) 14%, var(--card));color:color-mix(in srgb, var(--tone) 70%, var(--ink))}
+.otc-lead{margin-left:auto;font-size:13.5px;color:var(--muted)}
+.otc-lead b{color:var(--ink)}
+.otc-scroll{overflow-x:auto}
+.otc-table{min-width:860px}
+.otc-table .num,.otc-agents .num{text-align:right;white-space:nowrap}
+.otc-table td small{color:var(--muted);font-size:11.5px}
+.otc-table .pill{white-space:nowrap}
+.otc-team{all:unset;cursor:pointer;white-space:nowrap;font-weight:600;border-bottom:1px dashed var(--line-strong)}
+.otc-team:hover{border-bottom-color:var(--tone)}
+.otc-team:focus-visible{outline:2px solid var(--tone);outline-offset:2px;border-radius:2px}
+.otc-team::after{content:" ▸";color:var(--muted);font-size:11px}
+.otc-team[aria-expanded="true"]::after{content:" ▾"}
+.otc-lob{display:block;margin-top:2px}
+.otc-per{font-family:var(--serif);font-size:15.5px;font-weight:600}
+.otc-row.lead td{background:color-mix(in srgb, var(--ok) 9%, var(--card))}
+.otc-row.lead .rank{background:var(--ok);border-color:var(--ok);color:#fff}
+.otc-low{color:var(--danger);font-weight:600}
+.otc-agents{font-size:13px;background:var(--card);border-radius:8px}
+.otc-agents td{padding:7px 12px}
+.otc-agents tr.otc-none td{color:var(--muted)}
+.otc-dates{flex-basis:100%;display:flex;align-items:flex-end;flex-wrap:wrap;gap:10px 12px;padding:14px 16px;
+           border:1.5px dashed var(--line-strong);border-radius:4px 14px 4px 14px;background:var(--card)}
+.otc-dates label{display:flex;flex-direction:column;gap:4px;margin:0;font-size:12px;font-weight:600;color:var(--muted)}
+.otc-dates input{width:auto}
+.otc-dates p,.otc-dates #otcDatesMsg{flex-basis:100%;margin:0}
+.otc-dates #otcDatesMsg:empty{display:none}
+.otc-access-table input{width:100%;max-width:340px}
+.otc-access-table td{vertical-align:top}
+.otc-sug{display:block;margin-top:4px;font-size:11.5px;color:var(--warn)}
+.otc-access-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;margin-top:14px}
+/* Coach: Team OT */
+.coach-switch{display:flex;flex-direction:column;gap:4px;margin-right:20px}
+.coach-switch button{all:unset;box-sizing:border-box;padding:9px 14px;border-radius:12px 0 0 12px;margin-right:-26px;cursor:pointer;
+                     font-size:14px;font-weight:500;color:rgba(241,236,255,.72)}
+.coach-switch button:hover{background:rgba(255,255,255,.06);color:#fff}
+.coach-switch button.active{background:var(--paper);color:var(--ink);font-weight:600}
+.coach-sum{display:flex;align-items:center;flex-wrap:wrap;gap:18px 40px}
+.coach-total{display:flex;flex-direction:column;gap:2px}
+.coach-total span,.coach-types span{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.coach-total b{font-family:var(--serif);font-size:46px;font-weight:600;line-height:1.05}
+.coach-total small{color:var(--muted);font-size:13px}
+.coach-types{display:flex;flex-wrap:wrap;gap:14px 34px}
+.coach-types div{display:flex;flex-direction:column;gap:2px}
+.coach-types b{font-family:var(--serif);font-size:24px;font-weight:600}
+.coach-days .num{text-align:right;white-space:nowrap}
+.coach-run{display:flex;align-items:center;gap:10px;min-width:140px}
+.coach-run i{display:block;height:10px;min-width:2px;border-radius:2px 6px 6px 2px;background:var(--tone)}
+.coach-run b{white-space:nowrap;font-size:13px}
+.coach-note{margin:0}
+.otc-rules ul{margin:0;padding-left:18px;display:grid;gap:8px;font-size:13.5px;line-height:1.5}
 .who-head{font-size:12.5px;font-weight:600;margin:2px 0 6px}
 .who-list{margin:0;padding:0;list-style:none;columns:3 220px;column-gap:24px;font-size:13px}
 .who-list li{break-inside:avoid;padding:3px 0}
@@ -402,6 +488,30 @@ tr.who-row > td{background:color-mix(in srgb, var(--tone) 6%, var(--card))}
 .cb-title{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px}
 .cb-title h2{margin:0}
 
+/* Breaks and lunch (Apply to Assembled) */
+.br-settings{margin:14px 0 4px;padding:10px 14px;border:1.5px dashed var(--line-strong);border-radius:4px 12px 4px 12px}
+.br-settings summary{cursor:pointer;font-weight:600;font-size:13.5px}
+.br-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:6px 0;border-bottom:1px solid var(--line)}
+.br-row select{width:auto;max-width:100%}
+.br-row .brQ{flex:1 1 220px;min-width:0}
+.br-row label{display:flex;align-items:center;margin:0;font-size:13px;text-transform:none;letter-spacing:0;color:var(--ink)}
+.br-h{margin:18px 0 6px;font-size:15px}
+.br-better{color:var(--c-moss)}
+.br-worse{color:var(--c-coral)}
+
+/* Unassign shift (Agents tab, under Move shift) */
+.unassign-box{margin-top:14px;padding-top:12px;border-top:1px dashed var(--line-strong)}
+.unassign-box .muted{margin:0 0 6px}
+/* Apply to Zoho */
+:root{--c-plum:#8a3f7c}
+.z-table input.z-name{min-width:220px;padding:6px 8px;font-size:13px}
+.z-table input.z-name.bad{border-color:var(--c-coral)}
+.z-cands{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.z-cands button{font-size:11.5px;padding:3px 8px}
+
+.z-cands button{white-space:pre}
+.z-dup{font-size:12px;margin-top:4px}
+
 /* Agent "Change your schedule" card: a permanent shift trade and a one-week rest-day swap, kept visibly apart. */
 .kind-trade{--kind:var(--c-violet)}
 .kind-swap{--kind:var(--c-teal)}
@@ -424,3 +534,365 @@ tr.who-row > td{background:color-mix(in srgb, var(--tone) 6%, var(--card))}
 .change-lbl{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--kind)}
 .preview-list{margin:10px 0;padding-left:20px;font-size:13.5px}
 .preview-list li{margin:3px 0}
+/* ------------------------------------------------------------ PTO capacity */
+/* The page uses the full width (the filter panel sits on the right) and a short header, so all three LOBs fit on one screen. */
+main.pto-wide{max-width:none;padding-top:22px;padding-bottom:22px}
+main.pto-wide .panel-head{max-width:none;margin-bottom:14px}
+main.pto-wide .panel-num{font-size:54px}
+main.pto-wide .panel-head h1{font-size:30px}
+main.pto-wide .panel-head p{margin-top:4px;font-size:13.5px;max-width:none}
+main.pto-wide #panel{gap:14px 20px}
+#panel > .pto-main{grid-column:span 9;display:grid;gap:14px}
+#panel > .pto-side{grid-column:span 3}
+@media (max-width:1280px){
+  #panel > .pto-main, #panel > .pto-side{grid-column:span 12}
+  .pto-side.card{height:auto;min-height:0;max-height:70vh}
+}
+
+.pto-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.pto-week{font-family:var(--serif);font-size:17px;padding:0 6px}
+#ptoMsg:empty,#shMsg:empty{display:none}
+
+/* Week bar: calendar dropdown and refresh */
+.wk-ico{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.wk-pick{position:relative}
+.wk-calbtn{display:inline-flex;align-items:center;gap:6px;padding:5px 12px 5px 11px;background:var(--card);color:var(--ink);
+           border-color:var(--line-strong);box-shadow:2px 2px 0 var(--line-strong)}
+.wk-calbtn:hover,.wk-calbtn[aria-expanded="true"]{border-color:var(--tone);box-shadow:3px 3px 0 var(--tone)}
+.wk-calbtn .wk-ico{color:var(--tone)}
+.wk-calbtn .pto-week{font-weight:400}
+.wk-caret{width:7px;height:7px;margin:-3px 2px 0 0;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(45deg);transition:transform .15s}
+.wk-calbtn[aria-expanded="true"] .wk-caret{margin-top:3px;transform:rotate(-135deg)}
+.wk-cal{position:absolute;z-index:30;top:calc(100% + 8px);left:0;width:300px;padding:12px 12px 10px;background:var(--card);
+        border:1.5px solid var(--ink);border-radius:4px 16px 4px 16px;box-shadow:5px 5px 0 var(--tone), 0 18px 30px -18px rgba(29,26,49,.5)}
+.wk-cal-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.wk-cal-head b{font-family:var(--serif);font-size:17px;font-weight:600}
+.wk-cal-head button{padding:2px 10px;font-size:15px;line-height:1.2}
+.wk-dows,.wk-row{display:grid;grid-template-columns:repeat(7,1fr);text-align:center}
+.wk-dows span{padding-bottom:4px;font-size:10.5px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.wk-row{width:100%;margin:2px 0;padding:0;font-weight:500;font-size:13px;background:transparent;color:var(--ink);border:1.5px solid transparent;
+        border-radius:3px 10px 3px 10px;box-shadow:none;transition:background .1s}
+.wk-row:hover{transform:none;background:color-mix(in srgb, var(--tone) 12%, var(--card));box-shadow:none}
+.wk-row:active{transform:none;box-shadow:none}
+.wk-row.now{border-color:color-mix(in srgb, var(--tone) 45%, transparent)}
+.wk-row.sel{background:var(--ink);color:var(--on-ink);border-color:var(--ink)}
+.wk-row span{padding:6px 0;font-variant-numeric:tabular-nums}
+.wk-row span.out{opacity:.4}
+.wk-row span.today{font-weight:800;text-decoration:underline;text-decoration-color:var(--tone);text-decoration-thickness:2px;text-underline-offset:3px}
+.wk-cal-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid var(--line);
+             font-size:11.5px;color:var(--muted)}
+.wk-refresh{display:inline-flex;align-items:center;gap:10px;margin-left:auto}
+.wk-updated{font-size:12px;color:var(--muted);white-space:nowrap}
+.wk-refresh button{display:inline-flex;align-items:center;gap:6px}
+.wk-refresh button.busy .wk-ico{animation:wk-spin .8s linear infinite}
+@keyframes wk-spin{to{transform:rotate(360deg)}}
+
+.pto-lob.card{padding:12px 16px 14px;border-radius:4px 16px 4px 16px}
+.pto-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-bottom:10px}
+.pto-head h2{margin:0;font-size:18px}
+.pto-head h2::before{background:var(--lobc)}
+.pto-math{font-size:12.5px;color:var(--muted)}
+.pto-math b{color:var(--ink)}
+.pto-over-txt{color:var(--danger);font-weight:600}
+.pto-threshold{display:flex;align-items:center;gap:8px;margin-left:auto}
+.pto-threshold label{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;white-space:nowrap}
+.pto-threshold input{width:64px;padding:4px 8px;text-align:right}
+
+.pto-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px}
+.pto-day{--st:var(--ok);--st-bg:var(--ok-bg);display:grid;grid-template-rows:auto auto auto auto auto;gap:4px;height:114px;padding:8px 10px;
+         border:1px solid var(--line-strong);border-top:4px solid var(--st);border-radius:3px 10px 3px 10px;cursor:pointer;
+         background:color-mix(in srgb, var(--st-bg) 55%, var(--card));overflow:hidden;transition:transform .08s, box-shadow .08s}
+.pto-day:hover{transform:translateY(-1px);box-shadow:0 6px 14px -10px rgba(29,26,49,.6)}
+.pto-day:focus-visible{outline:2px solid var(--tone);outline-offset:2px}
+.pto-day.full{--st:var(--c-amber);--st-bg:var(--warn-bg)}
+.pto-day.over{--st:var(--danger);--st-bg:var(--danger-bg)}
+.pto-day.today{box-shadow:inset 0 0 0 1.5px var(--ink)}
+.pto-day.past{opacity:.6}
+.pto-day.sel{opacity:1;box-shadow:0 0 0 3px var(--lobc)}
+.pto-dow{display:flex;align-items:baseline;gap:5px;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden}
+.pto-dow b{color:var(--ink)}
+.pto-dow em{margin-left:auto;font-style:normal;font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--ink)}
+.pto-left{display:flex;align-items:baseline;gap:5px;white-space:nowrap}
+.pto-left b{font-family:var(--serif);font-size:28px;line-height:1;color:var(--st)}
+.pto-left span{font-size:11.5px;color:var(--muted)}
+.pto-day.over .pto-left span{color:var(--danger);font-weight:600}
+.pto-meter{height:5px;border-radius:3px;background:var(--paper-2);overflow:hidden}
+.pto-meter i{display:block;height:100%;background:var(--st)}
+.pto-nums{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pto-nums b{color:var(--ink)}
+
+/* The panel is exactly as tall as the three LOBs (its own content does not stretch the row); the list scrolls inside it. */
+.pto-side.card{align-self:stretch;height:0;min-height:100%;display:flex;flex-direction:column;padding:16px 16px 12px}
+.pto-side h2{flex-wrap:wrap;font-size:18px;margin-bottom:10px}
+.pto-count{margin-left:auto;font-family:var(--sans);font-size:12px;font-weight:600;color:var(--muted)}
+.pto-filters{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
+.pto-filters select, .pto-filters input{padding:7px 9px;font-size:13px}
+.pto-filters input{grid-column:span 2}
+.pto-filters button{grid-column:span 2;justify-self:start}
+.pto-list{flex:1;min-height:0;overflow:auto;margin:0 -6px;padding:0 6px}
+.pto-empty{margin:8px 0}
+.pto-group h3{position:sticky;top:0;display:flex;justify-content:space-between;margin:10px 0 4px;padding:4px 0;background:var(--card);
+              font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);border-bottom:1px solid var(--line)}
+.pto-group h3 span{color:var(--ink)}
+.pto-group ul{margin:0;padding:0;list-style:none}
+.pto-group li{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 2px;font-size:13px;border-bottom:1px dashed var(--line)}
+.pto-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pto-tag{flex:none;padding:1px 8px;border-radius:3px 8px 3px 8px;font-size:11px;font-weight:600;color:var(--lobc);
+         background:color-mix(in srgb, var(--lobc) 12%, var(--card));box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--lobc) 30%, transparent)}
+.pto-cov{margin-left:auto;padding:1px 6px;border-radius:3px 8px 3px 8px;font-style:normal;font-size:10.5px;font-weight:700;color:var(--c-cobalt);
+         background:color-mix(in srgb, var(--c-cobalt) 12%, var(--card));box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--c-cobalt) 30%, transparent)}
+.pto-name small{display:block;font-size:11.5px;color:var(--muted);white-space:normal}
+.pto-name small.pto-covby{color:var(--c-cobalt);font-weight:600}
+.pto-group li .pto-name{white-space:normal}
+.pto-covrow{background:color-mix(in srgb, var(--c-cobalt) 5%, var(--card))}
+.pto-covlbl{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--c-cobalt)}
+
+/* ------------------------------------------------------------ Pending PTO requests (under PTO Capacity) */
+#panel > .pend-card{grid-column:span 12}
+.pend-card.card{min-width:0;padding:14px 16px 12px;border-radius:4px 16px 4px 16px}
+.pend-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+.pend-head h2{font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;margin:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:8px}
+.pend-head h2 .pto-count{text-transform:none;letter-spacing:0;font-weight:500}
+.pend-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.pend-bar select, .pend-bar input[type=search]{padding:7px 9px;font-size:13px;width:auto}
+.pend-bar input[type=search]{min-width:220px}
+.pend-card .msg{margin:0 0 12px}
+.pend-scroll{overflow-x:auto}
+.pend-table{width:100%}
+.pend-table th{font-size:11px;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap}
+.pend-table td{vertical-align:top}
+.pend-table td small{display:block;margin-top:3px;font-size:11.5px;line-height:1.45;color:var(--muted)}
+.pend-mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px;white-space:nowrap}
+.pend-mono small{font-family:inherit}
+.pend-short{color:var(--danger)}
+.pend-badge{display:inline-block;padding:2px 9px;border-radius:999px;font-size:10.5px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;white-space:nowrap}
+.pend-badge.ok{background:var(--ok-bg);color:var(--ok)}
+.pend-badge.warn{background:var(--warn-bg);color:var(--warn)}
+.pend-badge.err{background:var(--danger-bg);color:var(--danger)}
+.pend-badge.muted{background:color-mix(in srgb, var(--muted) 12%, transparent)}
+.pend-sugg{display:inline-block;padding:5px 12px;border-radius:6px;font-size:12.5px;font-weight:700;white-space:nowrap;border:1px solid currentColor}
+.pend-sugg.ok{color:var(--ok);background:var(--ok-bg)}
+.pend-sugg.warn{color:var(--warn);background:var(--warn-bg)}
+.pend-sugg.check{color:var(--muted)}
+.pend-warn > td{background:color-mix(in srgb, var(--warn) 5%, var(--card))}
+.pend-note{margin:12px 0 0;font-size:12px;line-height:1.55}
+@media (max-width: 700px){
+  .pend-bar, .pend-bar input[type=search]{min-width:0;flex:1}
+}
+
+/* ------------------------------------------------------------ Shrinkage */
+.shr-card.card{padding:14px 16px 12px;border-radius:4px 16px 4px 16px}
+.shr-grid{display:grid;grid-template-columns:150px repeat(7,minmax(0,1fr));gap:12px 14px}
+.shr-h{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:6px 4px;border-radius:3px 10px 3px 10px;
+       font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.shr-h b{color:var(--ink);font-size:12px}
+.shr-h em{font-style:normal;font-size:9.5px;font-weight:700;color:var(--on-ink)}
+.shr-h.today{background:var(--ink);color:var(--on-ink)}
+.shr-h.today b{color:var(--on-ink)}
+.shr-corner{align-items:flex-start;padding-left:10px}
+.shr-lob{display:flex;flex-direction:column;justify-content:center;padding:0 10px;border-left:4px solid var(--lobc);
+         font-family:var(--serif);font-size:16px;font-weight:600;background:color-mix(in srgb, var(--lobc) 7%, var(--card));border-radius:2px 10px 10px 2px}
+.shr-lob small{font-family:var(--sans);font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.shr-lob.overall{margin-top:12px;font-size:17px}
+.shr-cell{--st:var(--ok);--st-bg:var(--ok-bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;height:82px;
+          border:1px solid var(--line-strong);border-top:4px solid var(--st);border-radius:3px 10px 3px 10px;cursor:pointer;
+          background:color-mix(in srgb, var(--st-bg) 60%, var(--card));transition:transform .08s, box-shadow .08s}
+.shr-cell:hover{transform:translateY(-1px);box-shadow:0 6px 14px -10px rgba(29,26,49,.6)}
+.shr-cell:focus-visible{outline:2px solid var(--tone);outline-offset:2px}
+.shr-cell.watch{--st:var(--c-amber);--st-bg:var(--warn-bg)}
+.shr-cell.high{--st:var(--danger);--st-bg:var(--danger-bg)}
+.shr-cell.none{--st:var(--line-strong);--st-bg:var(--paper);cursor:default}
+.shr-cell.today{box-shadow:inset 0 0 0 1.5px var(--ink)}
+.shr-cell.overall{margin-top:12px;height:88px;border-width:1.5px;border-top-width:5px}
+.shr-cell.sel{box-shadow:0 0 0 3px var(--tone)}
+.shr-cell b{font-family:var(--serif);font-size:24px;line-height:1;color:var(--st)}
+.shr-cell.none b{color:var(--muted)}
+.shr-cell span{font-size:11.5px;color:var(--ink-soft);font-variant-numeric:tabular-nums;white-space:nowrap}
+.shr-cell small{font-size:11px;color:var(--muted)}
+.shr-legend{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px;margin-top:16px;font-size:12px;color:var(--muted)}
+.shr-legend i{display:inline-block;width:11px;height:11px;margin-right:6px;vertical-align:-1px;border-radius:2px 5px 2px 5px;border-top:3px solid}
+.shr-legend i.ok{background:var(--ok-bg);border-color:var(--ok)}
+.shr-legend i.watch{background:var(--warn-bg);border-color:var(--c-amber)}
+.shr-legend i.high{background:var(--danger-bg);border-color:var(--danger)}
+.shr-key{margin-left:auto}
+.shr-note{margin:8px 0 0;font-size:12px;line-height:1.5}
+/* Day table (renderShrinkDay): Sales and Support, Absent / NCNS / Coverage / OT Absence */
+.shr-day-card{margin-bottom:18px}
+.shr-day-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:8px}
+.shr-day-head h2{margin:0}
+.shr-day-head select{width:auto}
+.shr-day-wrap{overflow-x:auto}
+.shr-day{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.shr-day th,.shr-day td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+.shr-day thead th{font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);font-weight:600}
+.shr-day .num{text-align:right}
+.shr-day td b{font-size:14px}
+.shr-day td small{display:block;font-size:11px;color:var(--muted)}
+.shr-day tr.total th,.shr-day tr.total td{border-top:2px solid var(--line-strong);border-bottom:0;background:var(--paper)}
+.shr-day-lob{padding-left:8px;border-left:4px solid var(--lobc);font-weight:600}
+.shr-pct{display:inline-block;min-width:58px;padding:3px 8px;border-radius:3px 8px 3px 8px;text-align:center;font-weight:700;
+         color:var(--ok);background:var(--ok-bg)}
+.shr-pct.watch{color:var(--c-amber);background:var(--warn-bg)}
+.shr-pct.high{color:var(--danger);background:var(--danger-bg)}
+@media (max-width:1100px){ .shr-grid{grid-template-columns:110px repeat(7,minmax(0,1fr))} .shr-cell span{font-size:10px} .shr-cell b{font-size:20px} }
+
+/* ------------------------------------------------------------ Start a new bid (Bid window tab) */
+.nb-card .nb-lede{margin:-4px 0 12px;font-size:13.5px;max-width:78ch}
+.nb-card .nb-now{margin:0 0 4px;font-size:13.5px}
+.nb-list,.nb-next{margin:4px 0 8px;padding-left:20px;font-size:13.5px;line-height:1.5}
+.nb-list li,.nb-next li{margin:3px 0}
+.nb-next{margin-top:8px}
+
+/* Team lead page (renderLeadPage) and its admin preview: one card per coach, two across. */
+.lead-grid{grid-column:span 12;display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:24px}
+.lead-grid > *{grid-column:span 12}
+.lead-grid > .span-6{grid-column:span 6}
+.lead-coach h2{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.lead-coach table{margin-top:8px}
+.lead-preview{margin-top:14px;padding:16px;border:1px dashed currentColor;border-radius:14px}
+.lead-now{margin:6px 0 12px}
+@media (max-width:860px){ .lead-grid > .span-6{grid-column:span 12} }
+
+/* ---- RTA Schedule (public/rta-schedule.js) ---- */
+#panel > .rta-card, #panel > .rta-foot{grid-column:span 12}
+.rta-foot{margin:4px 2px}
+.rta-scroll{overflow-x:auto}
+
+/* The grid: separate rounded cells with a small gap, fixed name and role columns, days share the rest. */
+.rta-table{width:calc(100% + 8px);min-width:860px;table-layout:fixed;border-collapse:separate;border-spacing:4px;margin:-4px}
+.rta-col-name{width:190px}
+.rta-col-role{width:110px}
+.rta-table th{padding:4px 6px 8px;background:none;border:0;border-radius:0;text-align:center;
+  font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.rta-table th:first-child, .rta-table th:nth-child(2){text-align:left;vertical-align:bottom}
+.rta-table th small{display:block;margin-top:2px;font-size:12px;font-weight:600;letter-spacing:0;color:var(--ink-soft)}
+.rta-table th.rta-today, .rta-table th.rta-today small{color:var(--c-teal)}
+.rta-table td{padding:0 6px;border:0;vertical-align:middle}
+.rta-table tbody tr:nth-child(even) td, .rta-table tbody tr:hover td{background:transparent}
+
+.rta-name-in{display:flex;align-items:center;gap:6px;min-width:0}
+.rta-name b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rta-grip{flex:none;color:var(--line-strong);font-size:13px;line-height:1;cursor:grab}
+.rta-x{all:unset;flex:none;margin-left:auto;width:20px;height:20px;border-radius:50%;text-align:center;line-height:20px;font-size:15px;
+  color:var(--muted);cursor:pointer;opacity:0;transition:opacity .15s}
+.rta-x:hover, .rta-x:focus-visible{background:var(--danger-bg);color:var(--danger)}
+.rta-table tr:hover .rta-x, .rta-x:focus-visible{opacity:1}
+.rta-table tr:hover .rta-grip{color:var(--muted)}
+.rta-role{color:var(--ink-soft);font-size:13px;white-space:nowrap}
+.rta-role-in{width:100%;padding:4px 6px;font-size:13px;color:var(--ink-soft);background:transparent;border:1px solid transparent;border-radius:6px;box-shadow:none}
+.rta-role-in:hover{border-color:var(--line)}
+.rta-role-in:focus{border-color:var(--c-teal);background:var(--card);color:var(--ink)}
+
+/* Dragging a row to reorder. */
+.rta-drag-row{cursor:grab;touch-action:pan-x}
+.rta-drag-row .rta-role-in{cursor:text}
+.rta-drag-row.rta-dragging td{opacity:.45}
+.rta-drag-row.rta-drop-before td{box-shadow:0 -3px 0 var(--c-teal)}
+.rta-drag-row.rta-drop-after td{box-shadow:0 3px 0 var(--c-teal)}
+body.rta-drag-active, body.rta-drag-active *{cursor:grabbing !important;user-select:none}
+
+/* Day cells: a soft shade tinted per kind; only RD has the diagonal texture. */
+.rta-cell{--rta-bg:color-mix(in srgb, var(--paper-2) 45%, var(--card));--rta-fg:var(--ink);--rta-half:var(--rta-bg);
+  height:42px;padding:0 4px;text-align:center;font-size:13px;font-weight:600;white-space:nowrap;border-radius:8px;
+  font-variant-numeric:tabular-nums;color:var(--rta-fg)}
+.rta-table tbody tr td.rta-cell, .rta-table tbody tr:nth-child(even) td.rta-cell, .rta-table tbody tr:hover td.rta-cell{
+  background:linear-gradient(90deg, var(--rta-bg) 50%, var(--rta-half) 50%)}
+.rta-table tbody tr td.rta-cell.rta-k-rd, .rta-edit-btns button.rta-k-rd{
+  background:repeating-linear-gradient(135deg, rgba(0,0,0,.04) 0 2px, transparent 2px 9px), var(--rta-bg)}
+.rta-cell[role=button]{cursor:pointer}
+.rta-cell[role=button]:hover, .rta-cell[role=button]:focus-visible{outline:2px solid var(--c-teal);outline-offset:-2px}
+.rta-k-rd{--rta-bg:var(--paper-2);--rta-fg:var(--muted);font-weight:600}
+.rta-k-vl{--rta-bg:color-mix(in srgb, var(--c-cobalt) 14%, var(--card));--rta-fg:var(--c-cobalt);font-weight:700}
+.rta-k-hdvl{--rta-bg:color-mix(in srgb, var(--c-cobalt) 18%, var(--card));--rta-half:color-mix(in srgb, var(--paper-2) 45%, var(--card));--rta-fg:var(--c-cobalt);font-weight:700}
+.rta-k-a{--rta-bg:var(--danger-bg);--rta-fg:var(--danger);font-weight:700}
+.rta-k-rdot{--rta-bg:var(--warn-bg);--rta-fg:var(--warn);font-weight:700}
+.rta-k-hdrdot{--rta-bg:var(--warn-bg);--rta-half:color-mix(in srgb, var(--paper-2) 45%, var(--card));--rta-fg:var(--warn);font-weight:700}
+.rta-k-none{--rta-fg:var(--muted);font-style:italic;font-weight:500}
+.rta-k-hours{position:relative}
+.rta-k-hours::after{content:"";position:absolute;top:6px;right:7px;width:6px;height:6px;border-radius:50%;background:var(--c-teal)}
+/* A day with a note: a small folded corner; the note shows on hover. */
+.rta-has-note{position:relative}
+.rta-has-note::before{content:"";position:absolute;top:0;left:0;border-top:10px solid var(--c-violet);border-right:10px solid transparent;border-top-left-radius:8px}
+/* Today: a teal frame down the column. */
+.rta-table td.rta-today{box-shadow:inset 0 0 0 2px color-mix(in srgb, var(--c-teal) 70%, transparent)}
+.rta-cell.rta-on{outline:2px solid var(--ink);outline-offset:-2px}
+
+/* The day editor under the grid. */
+.rta-edit{margin-top:16px;padding:16px 18px;border:1px solid var(--line);border-radius:12px;background:var(--paper)}
+.rta-edit-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.rta-edit-head .muted{font-size:13px}
+.rta-edit-head button{margin-left:auto}
+.rta-edit-btns{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}
+.rta-edit-btns button[class*="rta-k-"]{--rta-bg:var(--card);--rta-fg:var(--ink);--rta-half:var(--rta-bg);color:var(--rta-fg);border:1px solid var(--line-strong);
+  background:linear-gradient(90deg, var(--rta-bg) 50%, var(--rta-half) 50%)}
+.rta-edit-btns .rta-picked{outline:2px solid var(--ink);outline-offset:1px}
+.rta-edit-hours{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px}
+.rta-edit-hours input[type=time]{width:auto;padding:4px 6px}
+.rta-edit-note{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;margin-top:12px;font-size:13px}
+.rta-edit-note label{width:100%;margin:0}
+.rta-edit-note textarea{flex:1 1 320px;min-height:44px;padding:6px 8px;font:inherit;font-size:13px;resize:vertical}
+
+/* The RTA team card (rta admins). */
+.rta-team-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.rta-team-head p{margin:0;max-width:640px;font-size:13px}
+.rta-team-links{display:flex;gap:8px;flex-wrap:wrap}
+.rta-team-add{max-width:420px;margin-top:16px}
+.rta-team-add label{display:block;margin-bottom:6px}
+
+/* Requests from RTAs: a pending day shows what was asked for, dashed, with a question mark. */
+.rta-table td.rta-cell.rta-pending{outline:2px dashed color-mix(in srgb, var(--rta-fg) 55%, transparent);outline-offset:-3px;font-style:italic}
+.rta-req-box{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:12px;padding:10px 12px;
+  border:1px dashed var(--warn);border-radius:10px;background:var(--warn-bg);font-size:13.5px}
+.rta-req-box small, .rta-req-list small{margin-left:6px}
+.rta-req-acts{display:flex;gap:6px}
+.rta-req-hint{margin:12px 0 0;font-size:13px}
+.rta-req-list{list-style:none;margin:6px 0 0;padding:0}
+.rta-req-list li{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--line);font-size:13.5px}
+.rta-req-list li:last-child{border-bottom:0}
+.rta-req-count{display:inline-block;min-width:22px;padding:1px 7px;border-radius:999px;background:var(--warn-bg);color:var(--warn);font-family:var(--sans);font-size:12px;text-align:center}
+.home-rta-req{margin:8px 0 0}
+
+/* ---- Home ---- */
+.home-hero{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;padding:26px 28px;border-radius:6px 22px 6px 22px;
+  background:var(--ink) var(--stripes-dark);color:var(--on-ink);box-shadow:0 18px 40px -26px rgba(29,26,49,.55)}
+.home-hero h2{margin:4px 0 6px;font-family:var(--serif);font-size:34px;font-weight:600;color:#fff}
+.home-date{margin:0;font-size:11.5px;letter-spacing:.12em;text-transform:uppercase;color:color-mix(in srgb, var(--on-ink) 70%, transparent)}
+.home-sub{margin:0;color:color-mix(in srgb, var(--on-ink) 80%, transparent)}
+.home-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.home-tile{all:unset;box-sizing:border-box;display:flex;flex-direction:column;gap:4px;padding:16px 18px;border-radius:4px 16px 4px 16px;background:var(--card);
+  border:1px solid var(--line);border-top:4px solid var(--tt, var(--line-strong));cursor:default}
+.home-tile[data-tile]{cursor:pointer}
+.home-tile[data-tile]:hover, .home-tile[data-tile]:focus-visible{border-color:var(--tt);box-shadow:0 10px 24px -18px var(--tt)}
+.home-num{font-family:var(--serif);font-size:34px;font-weight:600;line-height:1.05;color:var(--tt, var(--ink))}
+.home-label{font-weight:600}
+.home-tsub{font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.home-tile.is-loading .home-num{color:var(--line-strong)}
+#panel > .home-lobs{grid-column:span 8}
+#panel > .home-rta{grid-column:span 4}
+.home-card-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.home-card-head h2{margin:0}
+.home-scroll{overflow-x:auto;margin-top:10px}
+.home-table{width:100%;border-collapse:collapse}
+.home-table th{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);text-align:left;padding:8px;border-bottom:2px solid var(--line-strong)}
+.home-table td{padding:10px 8px;border-bottom:1px solid var(--line);font-size:13.5px;white-space:nowrap}
+.home-table tbody tr{cursor:pointer}
+.home-table tbody tr:hover td, .home-table tbody tr:focus-visible td{background:color-mix(in srgb, var(--c-teal) 7%, transparent)}
+.home-pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.03em}
+.home-pill.ok{background:var(--ok-bg);color:var(--ok)}
+.home-pill.warn{background:var(--warn-bg);color:var(--warn)}
+.home-bar{display:inline-block;width:70px;height:7px;margin-right:6px;border-radius:999px;background:var(--paper-2);overflow:hidden;vertical-align:middle}
+.home-bar i{display:block;height:100%;background:var(--c-cobalt)}
+.home-rta-count{margin:10px 0 8px;color:var(--ink-soft)}
+.home-rta-count b{font-family:var(--serif);font-size:22px;color:var(--ink)}
+.home-rta-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.home-rta-list li{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13.5px}
+.home-rta-list small{color:var(--muted);font-size:11px;margin-left:4px}
+.home-rta-list .rta-cell{height:auto;line-height:1.3;border-radius:6px;min-width:118px;padding:5px 8px;font-size:12.5px;background:linear-gradient(90deg, var(--rta-bg) 50%, var(--rta-half) 50%)}
+.home-rta-list .rta-cell.rta-k-rd{background:repeating-linear-gradient(135deg, rgba(0,0,0,.035) 0 2px, transparent 2px 9px), var(--rta-bg)}
+.home-link-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:10px}
+.home-link{all:unset;box-sizing:border-box;display:flex;flex-direction:column;gap:6px;padding:14px 16px;border-radius:4px 14px 4px 14px;cursor:pointer;
+  border:1px solid var(--line);border-left:4px solid var(--lk);background:color-mix(in srgb, var(--lk) 6%, var(--card))}
+.home-link:hover, .home-link:focus-visible{background:color-mix(in srgb, var(--lk) 12%, var(--card))}
+.home-link span{font-size:12.5px;color:var(--muted)}
+@media (max-width:1100px){ .home-tiles, .home-link-grid{grid-template-columns:repeat(2,minmax(0,1fr))} #panel > .home-lobs, #panel > .home-rta{grid-column:span 12} }
+@media (max-width:560px){ .home-tiles, .home-link-grid{grid-template-columns:1fr} .home-hero h2{font-size:26px} }

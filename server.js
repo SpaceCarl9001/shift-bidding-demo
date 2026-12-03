@@ -27,4 +27,4 @@ app.use((err, req, res, next) => {
 });
 
 const port = Number(process.env.PORT) || 3000;
-app.listen(port, () => console.log(`Shift Bidding running at http://localhost:${port}`));
+app.listen(port, () => console.log(`Shift Manager running at http://localhost:${port}`));

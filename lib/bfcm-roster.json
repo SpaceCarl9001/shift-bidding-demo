@@ -1,0 +1,229 @@
+{
+  "note": "Made-up example roster (all names are fictional). Run scripts/bfcm-roster.js against your own Assembled to make the real one.",
+  "contest": {
+    "name": "BFCM Team OT Contest",
+    "start": "2026-11-23",
+    "end": "2026-12-06"
+  },
+  "takenAt": "2026-11-23T14:00:00.000Z",
+  "excluded": [
+    {
+      "agentId": "us-a1",
+      "name": "Logan Pierce",
+      "reason": "US site",
+      "groups": [
+        "Team Harbor (US)"
+      ]
+    }
+  ],
+  "teams": [
+    {
+      "teamId": "team-coach-nora",
+      "name": "Coach Nora",
+      "lob": "Sales",
+      "category": "Sales",
+      "agents": [
+        {
+          "agentId": "team-coach-nora-a1",
+          "name": "Jordan Reyes"
+        },
+        {
+          "agentId": "team-coach-nora-a2",
+          "name": "Mei Lin"
+        },
+        {
+          "agentId": "team-coach-nora-a3",
+          "name": "Isla Novak"
+        },
+        {
+          "agentId": "team-coach-nora-a4",
+          "name": "Kara Singh"
+        },
+        {
+          "agentId": "team-coach-nora-a5",
+          "name": "Jamal Wright"
+        }
+      ]
+    },
+    {
+      "teamId": "team-coach-marco",
+      "name": "Coach Marco",
+      "lob": "Sales",
+      "category": "Sales",
+      "agents": [
+        {
+          "agentId": "team-coach-marco-a1",
+          "name": "Priya Nair"
+        },
+        {
+          "agentId": "team-coach-marco-a2",
+          "name": "Sam Okafor"
+        },
+        {
+          "agentId": "team-coach-marco-a3",
+          "name": "Henry Adams"
+        },
+        {
+          "agentId": "team-coach-marco-a4",
+          "name": "Diego Alvarez"
+        },
+        {
+          "agentId": "team-coach-marco-a5",
+          "name": "Grace Kim"
+        }
+      ]
+    },
+    {
+      "teamId": "team-coach-lena",
+      "name": "Coach Lena",
+      "lob": "Support",
+      "category": "Support",
+      "agents": [
+        {
+          "agentId": "team-coach-lena-a1",
+          "name": "Alex Kim"
+        },
+        {
+          "agentId": "team-coach-lena-a2",
+          "name": "Dana Cruz"
+        },
+        {
+          "agentId": "team-coach-lena-a3",
+          "name": "Gabriel Ortiz"
+        },
+        {
+          "agentId": "team-coach-lena-a4",
+          "name": "Julia Moreno"
+        },
+        {
+          "agentId": "team-coach-lena-a5",
+          "name": "Noah Patel"
+        }
+      ]
+    },
+    {
+      "teamId": "team-coach-omar",
+      "name": "Coach Omar",
+      "lob": "Support",
+      "category": "Support",
+      "agents": [
+        {
+          "agentId": "team-coach-omar-a1",
+          "name": "Chris Lee"
+        },
+        {
+          "agentId": "team-coach-omar-a2",
+          "name": "Ethan Brooks"
+        },
+        {
+          "agentId": "team-coach-omar-a3",
+          "name": "Hana Sato"
+        },
+        {
+          "agentId": "team-coach-omar-a4",
+          "name": "Kevin Osei"
+        }
+      ]
+    },
+    {
+      "teamId": "team-coach-rosa",
+      "name": "Coach Rosa",
+      "lob": "Support",
+      "category": "Support",
+      "agents": [
+        {
+          "agentId": "team-coach-rosa-a1",
+          "name": "Maria Santos"
+        },
+        {
+          "agentId": "team-coach-rosa-a2",
+          "name": "Fiona Walsh"
+        },
+        {
+          "agentId": "team-coach-rosa-a3",
+          "name": "Ivan Petrov"
+        },
+        {
+          "agentId": "team-coach-rosa-a4",
+          "name": "Laura Chen"
+        }
+      ]
+    },
+    {
+      "teamId": "team-coach-paula",
+      "name": "Coach Paula",
+      "lob": "Service Recovery",
+      "category": "Specialty",
+      "agents": [
+        {
+          "agentId": "team-coach-paula-a1",
+          "name": "Ruby Hart"
+        },
+        {
+          "agentId": "team-coach-paula-a2",
+          "name": "Talia Stone"
+        },
+        {
+          "agentId": "team-coach-paula-a3",
+          "name": "Zoe Adler"
+        },
+        {
+          "agentId": "team-coach-paula-a4",
+          "name": "Erin Shaw"
+        }
+      ]
+    },
+    {
+      "teamId": "team-coach-hugo",
+      "name": "Coach Hugo",
+      "lob": "Service Recovery",
+      "category": "Specialty",
+      "agents": [
+        {
+          "agentId": "team-coach-hugo-a1",
+          "name": "Felix Moreau"
+        },
+        {
+          "agentId": "team-coach-hugo-a2",
+          "name": "Owen Park"
+        },
+        {
+          "agentId": "team-coach-hugo-a3",
+          "name": "Liam Duarte"
+        },
+        {
+          "agentId": "team-coach-hugo-a4",
+          "name": "Mateo Silva"
+        },
+        {
+          "agentId": "team-coach-hugo-a5",
+          "name": "Nadia Rahman"
+        }
+      ]
+    },
+    {
+      "teamId": "team-coach-kai",
+      "name": "Coach Kai",
+      "lob": "Social",
+      "category": "Specialty",
+      "agents": [
+        {
+          "agentId": "team-coach-kai-a1",
+          "name": "Bianca Ross"
+        },
+        {
+          "agentId": "team-coach-kai-a2",
+          "name": "Jonah Pike"
+        },
+        {
+          "agentId": "team-coach-kai-a3",
+          "name": "Sofia Lund"
+        },
+        {
+          "agentId": "team-coach-kai-a4",
+          "name": "Ravi Menon"
+        }
+      ]
+    }
+  ]
+}

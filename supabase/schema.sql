@@ -1,4 +1,4 @@
--- Tables used by the shift bidding app, for reference and for rebuilding a fresh project.
+-- Tables used by Shift Manager (the shift bidding app), for reference and for rebuilding a fresh project.
 -- Reconstructed from the live project's API schema on 2026-09-23. The API does not expose
 -- unique constraints or ON DELETE rules, so those below are what the app code relies on.
 --
@@ -27,7 +27,8 @@ create table if not exists public.shift_shells (
   start_local text,           -- "HH:MM" in timezone
   end_local text,             -- "HH:MM"; earlier than start_local means overnight
   timezone text,              -- IANA name, e.g. America/New_York
-  set_name text               -- optional group, e.g. "A" or "B" (shown as Set A / Set B)
+  set_name text,              -- optional group, e.g. "A" or "B" (shown as Set A / Set B)
+  archived_at timestamptz     -- set aside by "Start a new bid" (new-bid.sql): kept, but out of the new bid
 );
 
 create table if not exists public.bid_windows (
@@ -63,6 +64,7 @@ create table if not exists public.app_settings (
 alter table public.agents add column if not exists excluded boolean not null default false;
 alter table public.bid_windows add column if not exists require_full_ranking boolean not null default true;
 alter table public.shift_shells add column if not exists set_name text;
+alter table public.shift_shells add column if not exists archived_at timestamptz;
 -- Agents approved for a schedule accommodation are placed before everyone else in auto assign.
 alter table public.agents add column if not exists accommodation boolean not null default false;
 -- Accommodation tiers: Tier 1 is placed first, then Tier 2, then Tier 3.

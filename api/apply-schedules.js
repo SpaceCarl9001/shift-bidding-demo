@@ -9,6 +9,7 @@
 const { isAdminEmail, hasPermission } = require("../lib/admins");
 const { assembledClient } = require("../lib/assembled");
 const { eachDate, shellWindow, localDate, workedDates, streakBefore, planTransitionWeek } = require("../lib/schedule");
+const { inactiveReason } = require("../lib/assembledActive");
 
 module.exports = async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Use POST" });
@@ -35,6 +36,8 @@ module.exports = async function handler(req, res) {
   let body = req.body;
   if (typeof body === "string") { try { body = JSON.parse(body); } catch { body = {}; } }
   const { lob, startDate, endDate, typeId, dryRun } = body || {};
+  // The RTA group has no Assembled schedules, Zoho records or coach groups (supabase/rta.sql).
+  if (lob === "RTA") return res.status(400).json({ error: "Not used for the RTA group. Its schedule is on the RTA Schedule page." });
   // Any admin can preview; pushing real events needs the "push" permission.
   if (!dryRun && !(await hasPermission(user.email, "push"))) {
     return res.status(403).json({ error: "You do not have permission to push schedules to Assembled. You can still preview." });
@@ -95,7 +98,7 @@ module.exports = async function handler(req, res) {
   try {
     assignments = await sbGet(
       "assignments?select=id,agent_id,shift_id," +
-      "agents(id,name,email,lob,assembled_agent_id,excluded)," +
+      "agents(id,name,email,lob,assembled_id,assembled_agent_id,excluded)," +
       "shift_shells(id,schedule,days,start_local,end_local,timezone)"
     );
   } catch (err) {
@@ -160,6 +163,10 @@ module.exports = async function handler(req, res) {
   const lookFrom = dayStart(startDate) - (transition ? 15 : 1) * 86400, lookTo = dayStart(endDate) + 2 * 86400;
   const MAX_SPAN = 62 * 86400;
   const existingByAgent = {}, typeName = {}, timeOff = new Set();
+  // Each agent's Assembled person record (null when there is none): Assembled refuses shifts for a deleted
+  // person or outside their start/end dates, and refuses the whole batch with them (lib/assembledActive.js).
+  const personByAgent = {};
+  const personIdOf = Object.fromEntries(pushable.map(r => [r.agents.assembled_agent_id, r.agents.assembled_id]));
   try {
     const tr = await asm("/v0/activity_types");
     if (!tr.ok) throw new Error(`activity types (${tr.status})`);
@@ -174,6 +181,12 @@ module.exports = async function handler(req, res) {
         list.push(...(Array.isArray(found) ? found : Object.values(found)).filter(a => a.agent_id === asmId));
       }
       existingByAgent[asmId] = list;
+      const pid = personIdOf[asmId];
+      if (!pid) { personByAgent[asmId] = undefined; return; }
+      const pr = await asm(`/v0/people/${encodeURIComponent(pid)}`);
+      if (pr.status === 404) personByAgent[asmId] = null;
+      else if (!pr.ok) throw new Error(`person ${pid} (${pr.status}): ${(await pr.text()).slice(0, 200)}`);
+      else personByAgent[asmId] = await pr.json();
     }));
   } catch (err) {
     return res.status(502).json({ error: `Could not check Assembled for existing schedules ${err.message}` });
@@ -267,9 +280,19 @@ module.exports = async function handler(req, res) {
 
   const nameOf = Object.fromEntries(rows.map(r => [r.agents.assembled_agent_id, r.agents.name]));
   const tzOf = Object.fromEntries(rows.map(r => [r.agents.assembled_agent_id, r.shift_shells.timezone]));
-  const toCreate = [], conflicts = [];
+  const toCreate = [], conflicts = [], inactiveBy = {};
   let alreadyInAssembled = 0;
   for (const a of activities) {
+    // No person id on the roster row (sync not re-run): leave it to Assembled, as before.
+    const why = personByAgent[a.activity.agent_id] === undefined ? null : inactiveReason(personByAgent[a.activity.agent_id], a.activity);
+    if (why) {
+      const p = personByAgent[a.activity.agent_id];
+      const slot = (inactiveBy[a.activity.agent_id] ||= { name: nameOf[a.activity.agent_id] || a.activity.agent_id, reason: why, shifts: 0,
+        endDate: p && p.end_date ? new Date(p.end_date * 1000).toISOString().slice(0, 10) : null,
+        startDate: p && p.start_date ? new Date(p.start_date * 1000).toISOString().slice(0, 10) : null });
+      slot.shifts++;
+      continue;
+    }
     const mine = existingByAgent[a.activity.agent_id] || [];
     if (mine.some(x => x.type_id === typeId && activityKey(x) === activityKey(a.activity))) { alreadyInAssembled++; continue; }
     const overlap = mine.filter(x => x.start_time < a.activity.end_time && x.end_time > a.activity.start_time);
@@ -284,6 +307,9 @@ module.exports = async function handler(req, res) {
     toCreate.push(a);
   }
   conflicts.sort((x, y) => x.date.localeCompare(y.date) || String(x.name).localeCompare(String(y.name)));
+  const inactive = Object.values(inactiveBy).sort((x, y) => String(x.name).localeCompare(String(y.name)));
+  // Their shifts never reach Assembled, so their assignments must not be marked as pushed.
+  for (const r of rows) if (inactiveBy[r.agents.assembled_agent_id]) rowIdsWithShifts.delete(r.id);
 
   if (dryRun) {
     const preview = toCreate.slice(0, 5).map(a => ({
@@ -292,7 +318,7 @@ module.exports = async function handler(req, res) {
       start: new Date(a.activity.start_time * 1000).toISOString(),
       end: new Date(a.activity.end_time * 1000).toISOString(),
     }));
-    return res.status(200).json({ dryRun: true, wouldCreate: toCreate.length, alreadyInAssembled, conflicts, preview, skipped, transitionMoves, transitionShort, transitionCovered, swapDaysSkipped });
+    return res.status(200).json({ dryRun: true, wouldCreate: toCreate.length, alreadyInAssembled, conflicts, inactive, preview, skipped, transitionMoves, transitionShort, transitionCovered, swapDaysSkipped });
   }
 
   // ---- push to Assembled in batches ----------------------------------
@@ -325,10 +351,20 @@ module.exports = async function handler(req, res) {
       },
       body: JSON.stringify({ pushed_at: new Date().toISOString(), push_error: null }),
     });
+    // After "Start a new bid" (supabase/new-bid.sql) these agents still had their old shift kept as
+    // their current schedule. Their new shift is in Assembled now, so day swaps move over to it.
+    const agentIds = [...new Set(rows.filter(r => rowIdsWithShifts.has(r.id)).map(r => r.agent_id))];
+    if (agentIds.length) {
+      await fetch(`${SUPABASE_URL}/rest/v1/previous_assignments?agent_id=in.(${agentIds.join(",")})`, {
+        method: "DELETE",
+        headers: { apikey: SUPABASE_SERVICE_KEY, Authorization: `Bearer ${SUPABASE_SERVICE_KEY}`, Prefer: "return=minimal" },
+      });
+    }
   }
 
   const note = toCreate.length ? undefined : conflicts.length
     ? "Nothing new was created: every shift in this range is either already in Assembled or skipped because the agent already has something there at that time."
+    : inactive.length ? "Nothing new was created: every other shift in this range is already in Assembled."
     : "Every shift in this range is already in Assembled. Nothing new was created.";
-  return res.status(200).json({ created, alreadyInAssembled, conflicts, skipped, transitionMoves, transitionShort, transitionCovered, swapDaysSkipped, errors, note });
+  return res.status(200).json({ created, alreadyInAssembled, conflicts, inactive, skipped, transitionMoves, transitionShort, transitionCovered, swapDaysSkipped, errors, note });
 };

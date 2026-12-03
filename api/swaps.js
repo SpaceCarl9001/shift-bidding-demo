@@ -1,16 +1,28 @@
 // Admin only: review day swaps that both agents have agreed to.
 // Required env vars: ASSEMBLED_API_KEY, SUPABASE_URL, SUPABASE_SERVICE_KEY (admins: the admins table and/or ADMIN_EMAILS)
 //
-// Body: { action: "preview" | "approve" | "reject", id, date?, note? }
+// Body: { action: "preview" | "approve" | "reject" | "zoho", id, date?, note? }
+//   With trade: true, a permanent shift trade after the push instead: { trade: true, action:
+//   "preview" | "approve", id, startDate, note? } (lib/tradeAfterPush.js).
 //   preview: shows what would be removed from and added to each agent's days in Assembled.
 //   approve: makes the change in Assembled and marks the swap approved.
 //   reject:  marks the swap rejected. Nothing changes in Assembled.
+//   zoho:    for an approved rest-day swap whose Zoho update failed: sends the Zoho records again,
+//            using each agent's working day as Assembled has it now. Agents Zoho already accepted are
+//            skipped, so nobody gets the records twice.
 // Rest-day swaps (give_date/take_date): each agent's own working day moves onto their day off in
 // the same week, as Shift Swap with breaks and lunch kept, so daily and weekly hours stay the same.
 // Older one-day swaps (no give_date): each agent gets a copy of the other's day; `date` can change it.
+// Zoho (rest-day swaps): once Assembled is updated, each agent also gets two one-day records in Zoho's
+// Employee Schedule Update form, both "Only for this range": the day they give is a rest day, and the
+// day they take is a working day at the new times (lib/zoho.js swapDayRecords). The preview says who
+// will be updated. If Zoho fails, the swap stays approved and the admin is told to update Zoho by hand.
 
 const { isAdminEmail, hasPermission } = require("../lib/admins");
-const { planDaySwap, planRestDaySwap } = require("../lib/schedule");
+const { planDaySwap, planRestDaySwap, tzOffsetMs } = require("../lib/schedule");
+const Z = require("../lib/zoho");
+const { zohoClient } = require("../lib/zohoClient");
+const { tradeAfterPush } = require("../lib/tradeAfterPush");
 
 module.exports = async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Use POST" });
@@ -33,11 +45,18 @@ module.exports = async function handler(req, res) {
   let body = req.body;
   if (typeof body === "string") { try { body = JSON.parse(body); } catch { body = {}; } }
   const { action, id, note } = body || {};
-  if (["approve", "reject"].includes(action) && !(await hasPermission(me.email, "swaps"))) {
+  // Permanent shift trades after the push: preview and approve (lib/tradeAfterPush.js).
+  if (body && body.trade) {
+    if (action === "approve" && !(await hasPermission(me.email, "swaps"))) {
+      return res.status(403).json({ error: "You do not have permission to approve trades. You can still preview them." });
+    }
+    return tradeAfterPush({ body, me, res });
+  }
+  if (["approve", "reject", "zoho"].includes(action) && !(await hasPermission(me.email, "swaps"))) {
     return res.status(403).json({ error: "You do not have permission to approve or reject swaps. You can still preview them." });
   }
-  if (!["preview", "approve", "reject"].includes(action) || !Number.isInteger(Number(id))) {
-    return res.status(400).json({ error: "Need an action (preview, approve or reject) and a swap id." });
+  if (!["preview", "approve", "reject", "zoho"].includes(action) || !Number.isInteger(Number(id))) {
+    return res.status(400).json({ error: "Need an action (preview, approve, reject or zoho) and a swap id." });
   }
 
   async function sb(method, path, payload) {
@@ -47,6 +66,71 @@ module.exports = async function handler(req, res) {
     if (!r.ok) throw new Error(`Supabase ${r.status}: ${(await r.text()).slice(0, 200)}`);
     return r.json();
   }
+  // Each agent's name in Zoho's Employee list: the one saved on the Apply to Zoho tab if it's still in
+  // the list, else the best match by name.
+  async function zohoNameFinder(zc, agents) {
+    const [names, saved] = await Promise.all([zc.employeeNames(),
+      sb("GET", `zoho_names?select=agent_id,zoho_name&agent_id=in.(${agents.map(p => p.id).join(",")})`).catch(() => [])]);
+    const nameSet = new Set(names), savedOf = Object.fromEntries(saved.map(x => [x.agent_id, x.zoho_name]));
+    return p => savedOf[p.id] && nameSet.has(savedOf[p.id]) ? savedOf[p.id] : Z.matchEmployee(p.name, names).best;
+  }
+  // Sends one agent's two swap records; { name, zohoName, ok, ids } or { name, ok: false, error }.
+  async function sendZohoRecords(zc, p) {
+    if (p.problems.length) return { name: p.name, zohoName: p.zohoName, ok: false, error: p.problems.join("; ") };
+    try {
+      const out = await zc.addSchedules(p.records);
+      const bad = out.filter(x => !x.ok);
+      return bad.length ? { name: p.name, zohoName: p.zohoName, ok: false, error: [...new Set(bad.map(x => x.error))].join("; ") }
+        : { name: p.name, zohoName: p.zohoName, ok: true, ids: out.map(x => x.id) };
+    } catch (err) { return { name: p.name, zohoName: p.zohoName, ok: false, error: String(err.message || err).slice(0, 200) }; }
+  }
+
+  // action "zoho": send an approved rest-day swap to Zoho again, for the agents Zoho hasn't accepted yet.
+  // The new working day's times are read from Assembled, where the swap is already in place.
+  async function sendSwapToZoho(swap) {
+    if (swap.status !== "approved" || !swap.give_date) return res.status(409).json({ error: "Only approved rest-day swaps can be sent to Zoho." });
+    if (!swap.requester_shift || !swap.partner_shift) return res.status(409).json({ error: "One of the shifts in this swap has been deleted." });
+    const zc = zohoClient();
+    if (!zc.sendingOn) return res.status(409).json({ error: zc.connected ? "Sending to Zoho is turned off (ZOHO_SEND)." : "Zoho is not connected." });
+    const before = (swap.result && Array.isArray(swap.result.zoho)) ? swap.result.zoho : [];
+    const done = new Set(before.filter(x => x.ok).map(x => x.name));
+    const todo = [
+      { person: swap.requester, shell: swap.requester_shift, restDate: swap.give_date, workDate: swap.take_date },
+      { person: swap.partner, shell: swap.partner_shift, restDate: swap.take_date, workDate: swap.give_date },
+    ].filter(x => !done.has(x.person.name));
+    if (!todo.length) return res.status(200).json({ ok: true, zoho: before, note: "Zoho already has both agents' records." });
+
+    const aHeaders = { Authorization: "Basic " + Buffer.from(ASSEMBLED_API_KEY + ":").toString("base64") };
+    // The agent's events that start on that date in their shell's time zone: their whole working day.
+    async function workSpan(agentId, date, timezone) {
+      const guess = Date.parse(`${date}T00:00:00Z`);
+      const from = Math.floor((guess - tzOffsetMs(guess - tzOffsetMs(guess, timezone), timezone)) / 1000), to = from + 86400;
+      const r = await fetch(`https://api.assembledhq.com/v0/activities?start_time=${from}&end_time=${to + 18 * 3600}&agents=${encodeURIComponent(agentId)}`, { headers: aHeaders });
+      if (!r.ok) throw new Error(`Assembled activities (${r.status}): ${(await r.text()).slice(0, 200)}`);
+      const found = (await r.json()).activities || {};
+      const day = (Array.isArray(found) ? found : Object.values(found)).filter(a => a.agent_id === agentId && a.start_time >= from && a.start_time < to);
+      return day.length ? { start: Math.min(...day.map(a => a.start_time)), end: Math.max(...day.map(a => a.end_time)) } : {};
+    }
+    let results;
+    try {
+      const zohoNameOf = await zohoNameFinder(zc, todo.map(x => x.person));
+      results = [];
+      for (const x of todo) {
+        if (!x.person.assembled_agent_id) { results.push({ name: x.person.name, ok: false, error: "no Assembled agent id" }); continue; }
+        const span = await workSpan(x.person.assembled_agent_id, x.workDate, x.shell.timezone);
+        const zohoName = zohoNameOf(x.person);
+        const { problems, records } = Z.swapDayRecords({ zohoName, shell: x.shell, restDate: x.restDate, workDate: x.workDate, workStart: span.start, workEnd: span.end, tzOffsetMs });
+        results.push(await sendZohoRecords(zc, { name: x.person.name, zohoName, problems, records }));
+      }
+    } catch (err) {
+      return res.status(502).json({ error: String(err.message || err).slice(0, 300) });
+    }
+    // Keep earlier successes, replace the rest with this attempt.
+    const zoho = [...before.filter(x => x.ok), ...results];
+    await sb("PATCH", `swap_requests?id=eq.${swap.id}&status=eq.approved`, { result: { ...(swap.result || {}), zoho, zohoSentAt: new Date().toISOString() } });
+    return res.status(200).json({ ok: true, zoho });
+  }
+
   const agentCols = "id,name,lob,assembled_agent_id,excluded";
   const shellCols = "id,days,start_local,end_local,timezone,schedule";
   let swap;
@@ -60,6 +144,7 @@ module.exports = async function handler(req, res) {
     return res.status(502).json({ error: String(err.message || err) });
   }
   if (!swap) return res.status(404).json({ error: "Swap not found." });
+  if (action === "zoho") return sendSwapToZoho(swap);
   if (swap.status !== "pending_admin") {
     return res.status(409).json({ error: `This swap is not waiting for approval any more (it is ${swap.status.replace("_", " ")}).` });
   }
@@ -86,8 +171,13 @@ module.exports = async function handler(req, res) {
   }
   // A day swap changes real events in Assembled, so both agents' new schedules must be pushed first.
   // (Before the push, agents trade shifts instead; see shift-trades.sql.)
-  const pushedRows = await sb("GET", `assignments?select=agent_id,pushed_at&agent_id=in.(${A.id},${B.id})`);
-  const notPushed = [A, B].filter(p => !pushedRows.some(r => r.agent_id === p.id && r.pushed_at));
+  // During a new bid (supabase/new-bid.sql) the shift they work now is the one kept from before it,
+  // which is in Assembled. Older databases have no previous_assignments: nobody is kept then.
+  const [pushedRows, keptRows] = await Promise.all([
+    sb("GET", `assignments?select=agent_id,pushed_at&agent_id=in.(${A.id},${B.id})`),
+    sb("GET", `previous_assignments?select=agent_id&agent_id=in.(${A.id},${B.id})`).catch(() => []),
+  ]);
+  const notPushed = [A, B].filter(p => !pushedRows.some(r => r.agent_id === p.id && r.pushed_at) && !keptRows.some(r => r.agent_id === p.id));
   if (notPushed.length) {
     return res.status(409).json({ error: `${notPushed.map(p => p.name).join(" and ")} ${notPushed.length === 1 ? "is" : "are"} not in Assembled yet. Push the schedule first, then approve day swaps.` });
   }
@@ -138,6 +228,26 @@ module.exports = async function handler(req, res) {
     b: { removed: events(plan.blockB), added: events(plan.toB), removedDate: restDay ? swap.take_date : date, addedDate: restDay ? swap.give_date : date },
     issues: plan.issues,
   };
+  // Zoho: who gets which records (rest-day swaps only).
+  const zc = zohoClient();
+  let zohoPlan = null;
+  if (restDay && zc.connected) {
+    try {
+      const zohoNameOf = await zohoNameFinder(zc, [A, B]);
+      const span = list => list.length ? { start: Math.min(...list.map(a => a.start_time)), end: Math.max(...list.map(a => a.end_time)) } : {};
+      const people = [
+        { person: A, shell: swap.requester_shift, restDate: swap.give_date, workDate: swap.take_date, ...span(plan.toA) },
+        { person: B, shell: swap.partner_shift, restDate: swap.take_date, workDate: swap.give_date, ...span(plan.toB) },
+      ].map(x => {
+        const zohoName = zohoNameOf(x.person);
+        const { problems, records } = Z.swapDayRecords({ zohoName, shell: x.shell, restDate: x.restDate, workDate: x.workDate, workStart: x.start, workEnd: x.end, tzOffsetMs });
+        return { name: x.person.name, zohoName, problems, records };
+      });
+      zohoPlan = { sendingOn: zc.sendingOn, people };
+    } catch (err) { zohoPlan = { sendingOn: zc.sendingOn, error: String(err.message || err).slice(0, 200), people: [] }; }
+  }
+  summary.zoho = zohoPlan ? { sendingOn: zohoPlan.sendingOn, error: zohoPlan.error, people: zohoPlan.people.map(({ records: _r, ...p }) => p) }
+    : { off: restDay ? "Zoho is not connected." : "Only rest-day swaps update Zoho." };
   if (action === "preview") return res.status(200).json({ preview: true, ...summary });
 
   // ---- approve --------------------------------------------------------
@@ -189,9 +299,19 @@ module.exports = async function handler(req, res) {
     });
   }
 
+  // 3. Zoho: two one-day records per agent. Assembled is already done, so a Zoho problem is reported,
+  //    not undone.
+  let zohoResult = null;
+  if (zohoPlan && zohoPlan.sendingOn && !zohoPlan.error) {
+    zohoResult = [];
+    for (const p of zohoPlan.people) zohoResult.push(await sendZohoRecords(zc, p));
+    summary.zoho.result = zohoResult;
+  }
+
   await sb("PATCH", `swap_requests?id=eq.${swap.id}&status=eq.pending_admin`, {
     status: "approved", ...(restDay ? {} : { start_date: date, end_date: date }), ...decided,
-    result: { removed: plan.blockA.length + plan.blockB.length, added: plan.toA.length + plan.toB.length, toRequester: plan.toA.length, toPartner: plan.toB.length },
+    result: { removed: plan.blockA.length + plan.blockB.length, added: plan.toA.length + plan.toB.length, toRequester: plan.toA.length, toPartner: plan.toB.length,
+      ...(zohoResult ? { zoho: zohoResult } : {}) },
   });
   return res.status(200).json({ ok: true, status: "approved", ...summary });
 };

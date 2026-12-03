@@ -2,9 +2,9 @@
 // Secrets come from Vercel Environment Variables. Nothing secret lives in this file.
 // Required env vars: ASSEMBLED_API_KEY, SUPABASE_URL, SUPABASE_SERVICE_KEY (admins: the admins table and/or ADMIN_EMAILS)
 
-// LOBs are these top-level teams in Assembled. Sub-teams (e.g. "Returns Mitigation" under
+// LOBs are these top-level teams in Assembled. Sub-teams (e.g. "Order Issues" under
 // Support) roll up to them, and "<LOB> Coaches" groups count toward that LOB.
-const LOB_TEAMS = ["Sales", "Support", "Retention", "Billing"];
+const LOB_TEAMS = ["Sales", "Support", "Service Recovery", "Social", "Billing", "Retention"];
 
 // Returns teamIds => LOB name, "Multiple LOBs" or "Unassigned".
 // Regular teams decide the LOB; coach teams only break ties or fill in when there is none.
@@ -41,6 +41,7 @@ function buildLobResolver(teams) {
 }
 
 const { isAdminEmail, hasPermission } = require("../lib/admins");
+const { notInLiveList } = require("../lib/assembledActive");
 module.exports = async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Use POST" });
 
@@ -152,6 +153,37 @@ module.exports = async function handler(req, res) {
     || (await upsert(rows.filter(r => locked.has(r.email)).map(({ lob: _lob, ...r }) => r)));
   if (upErr) return res.status(502).json({ error: upErr });
 
+  // 4b. People Assembled deleted are marked as not bidding: they can't be scheduled there any more, and
+  //     Assembled refuses a whole push batch with their shifts in it. Each one is confirmed with Assembled
+  //     first (deleted, or no record), and a suspiciously long list is reported, not applied.
+  const sbHeaders = { apikey: SUPABASE_SERVICE_KEY, Authorization: `Bearer ${SUPABASE_SERVICE_KEY}` };
+  let markedNotBidding = [], deletedCheck = null;
+  try {
+    const appResp = await fetch(`${SUPABASE_URL}/rest/v1/agents?select=id,name,assembled_id,excluded&excluded=eq.false&limit=5000`, { headers: sbHeaders });
+    if (!appResp.ok) throw new Error(`Supabase agents (${appResp.status})`);
+    const candidates = notInLiveList(await appResp.json(), people);
+    const MAX_AUTO = 25;
+    if (candidates.length > MAX_AUTO) {
+      deletedCheck = `${candidates.length} roster agents were not found in Assembled, which is more than expected, so none were changed. Check them on the Agents tab.`;
+    } else {
+      const gone = [];
+      for (const a of candidates) {
+        const r = await fetch(`https://api.assembledhq.com/v0/people/${encodeURIComponent(a.assembled_id)}`, { headers: aHeaders });
+        if (r.status === 404 || (r.ok && (await r.json()).deleted === true)) gone.push(a);
+      }
+      if (gone.length) {
+        const r = await fetch(`${SUPABASE_URL}/rest/v1/agents?id=in.(${gone.map(a => a.id).join(",")})&excluded=eq.false`, {
+          method: "PATCH", headers: { ...sbHeaders, "Content-Type": "application/json", Prefer: "return=minimal" },
+          body: JSON.stringify({ excluded: true }),
+        });
+        if (!r.ok) throw new Error(`Supabase update (${r.status}): ${(await r.text()).slice(0, 200)}`);
+        markedNotBidding = gone.map(a => a.name).sort();
+      }
+    }
+  } catch (err) {
+    deletedCheck = `Could not check for people deleted in Assembled: ${err.message}`;
+  }
+
   // 5. Report how many are removed from bidding. The upsert never touches "excluded",
   //    so people an admin removed stay removed.
   const removedResp = await fetch(`${SUPABASE_URL}/rest/v1/agents?select=id&excluded=eq.true`, {
@@ -162,7 +194,7 @@ module.exports = async function handler(req, res) {
 
   const lobs = [...new Set(rows.map(r => r.lob))].sort();
   const missingAgentId = rows.filter(r => !r.assembled_agent_id).length;
-  return res.status(200).json({ synced: rows.length, lobs, missingAgentId, removed });
+  return res.status(200).json({ synced: rows.length, lobs, missingAgentId, removed, markedNotBidding, deletedCheck });
 };
 
 module.exports.buildLobResolver = buildLobResolver;

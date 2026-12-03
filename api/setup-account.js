@@ -1,5 +1,5 @@
 // First-time account setup without confirmation emails.
-// Anyone whose email is on the roster (an agent who is not removed, or an admin) can create
+// Anyone whose email is on the roster (an agent who is not removed, an admin, an OT contest coach, or a team lead) can create
 // their login and pick a password. The account is created already confirmed, so no email is sent.
 // Required env vars: SUPABASE_URL, SUPABASE_SERVICE_KEY (admins: the admins table and/or ADMIN_EMAILS)
 //
@@ -10,6 +10,8 @@
 const MIN_PASSWORD = 8;
 
 const { isAdminEmail } = require("../lib/admins");
+const { isContestCoachEmail } = require("../lib/otContest");
+const { isLeadEmail, isCoachRecordEmail } = require("../lib/teamLeadApi");
 module.exports = async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "Use POST" });
 
@@ -30,8 +32,14 @@ module.exports = async function handler(req, res) {
   if (!agentResp.ok) return res.status(502).json({ error: "Could not check the roster. Try again in a minute." });
   const agent = (await agentResp.json())[0];
   const isAdmin = await isAdminEmail(email);
-  if (!agent && !isAdmin) return res.status(200).json({ status: "not_found" });
-  if (agent && agent.excluded && !isAdmin) return res.status(200).json({ status: "removed" });
+  // A coach an admin listed on the OT Contest page may have a login to see their team's OT, even
+  // when they aren't on the agent roster (lib/otContest.js).
+  const isCoach = !isAdmin && (!agent || agent.excluded) && await isContestCoachEmail(email).catch(() => false);
+  // A LOB's team lead, or a coach, may not bid, but signs in to see the LOB's or their own team (lib/teamLeadApi.js).
+  const isLead = !isAdmin && !isCoach && !!agent && agent.excluded &&
+    (await isLeadEmail(email).catch(() => false) || await isCoachRecordEmail(email).catch(() => false));
+  if (!agent && !isAdmin && !isCoach) return res.status(200).json({ status: "not_found" });
+  if (agent && agent.excluded && !isAdmin && !isCoach && !isLead) return res.status(200).json({ status: "removed" });
 
   // ---- does a login already exist? ----------------------------------
   async function findUser() {
